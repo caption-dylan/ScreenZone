@@ -297,9 +297,10 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  for(SZBinding *b in self.bindings.copy){
   NSValue *value=zones[b.zone];if(!value||!b.liveAvailable)continue;
   SZRect target=convert(value.rectValue,top);
+  if(!b.liveChanged&&!b.liveFailed&&SZRectNear(b.liveZone,target,.5)){b.target=target;continue;}
   if(SZRectNear(b.target,target,.5)&&(!final||(!b.liveFailed&&b.liveCaptured)))continue;
   b.target=target;b.available=YES;
-  if(!b.liveCaptured){if(final){b.pendingLayoutFrame=SZReflowWindow(b.lastFrame,b.liveZone,target);b.layoutPending=SZValid(b.pendingLayoutFrame);}continue;}
+  if(!b.liveCaptured){if(final){b.pendingLayoutFrame=SZReflowWindow(b.lastFrame,b.liveZone,target);b.layoutPending=SZValid(b.pendingLayoutFrame);if(b.layoutPending)b.unsupported=NO;}continue;}
   if(b.liveFailed&&!final)continue;
   SZRect actual;
   if(!readVisibleBinding(b,windows,&actual)){
