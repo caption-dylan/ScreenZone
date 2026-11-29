@@ -341,7 +341,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (void)setMaximizeOnPlacement:(BOOL)enabled{dispatch_async(self.queue,^{self.maximizeNewPlacement=enabled;});}
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token{
  dispatch_async(self.queue,^{
-  self.drag=nil;self.gestureStart=point;self.gesturePID=pid;self.gestureToken=token;
+  self.drag=nil;self.crossReleasePending=NO;self.gestureStart=point;self.gesturePID=pid;self.gestureToken=token;
   if(self.managementPaused||self.liveActive||!self.dragZones.count||!AXIsProcessTrusted())return;
   // Snapshot the frontmost regular window under the original click before slower AX traversal.
   // Owner PID/bounds only; overlays and non-window layers are excluded.
@@ -418,7 +418,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     NSPoint start=self.gestureStart;pid_t pid=self.gesturePID;self.crossReleasePending=YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
      if(self.gestureToken!=token)return;
-     self.crossReleasePending=NO;
+     self.crossReleasePending=NO;self.gestureToken=0;
      if(!self.drag&&!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))[self resolveCrossFallbackAt:point pid:pid start:start];
      [self completePendingInteraction];
     });return;
@@ -429,7 +429,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   // alive so original-zone correction cannot race the destination decision.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
    if(self.drag!=drag||drag.token!=token)return;
-   NSString *zone=[self dropZoneForDrag:drag point:point option:option];self.drag=nil;
+   NSString *zone=[self dropZoneForDrag:drag point:point option:option];self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
    if(!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
     AXUIElementRef current=focused(drag.pid);BOOL same=current&&CFEqual(current,drag.element);if(current)CFRelease(current);
     SZBinding *binding=[self binding:drag.element];
@@ -440,7 +440,9 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
      // If there is a target zone we create a fresh binding; if not, the window
      // stays where the user released it. A failed destination binding never
      // restores the old screen's constraint.
-     if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
+     if(!cross&&!zone&&binding&&destination&&![[self displayForZone:binding.zone] isEqual:destination]){
+      [self resolveCrossFallbackAt:point pid:drag.pid start:drag.origin];
+     }else if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
      NSValue *value=zone?self.dragZones[zone]:nil;
      if(value)[self bindElement:drag.element pid:drag.pid zone:zone target:convert(value.rectValue,self.primaryTop)];
     }
@@ -584,7 +586,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 }
 - (void)refreshZones:(NSDictionary *)zones screens:(NSDictionary *)screens primaryTop:(CGFloat)top{
  dispatch_async(self.queue,^{
-  self.drag=nil;self.zoomEpoch++;self.zoomBinding=nil;self.dragZones=zones.copy;self.displayFrames=screens.copy;self.primaryTop=top;
+  self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;self.zoomEpoch++;self.zoomBinding=nil;self.dragZones=zones.copy;self.displayFrames=screens.copy;self.primaryTop=top;
   for(SZBinding *b in self.bindings.copy){
    NSValue *v=zones[b.zone];b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;b.available=v!=nil;
    if(!v)continue;
@@ -597,7 +599,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   }
  });
 }
-- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;self.drag=nil;self.zoomEpoch++;self.zoomBinding=nil;for(SZBinding *b in self.bindings.copy){b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;if(!p)[self enforce:b maximize:NO];}});}
+- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;self.zoomEpoch++;self.zoomBinding=nil;for(SZBinding *b in self.bindings.copy){b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;if(!p)[self enforce:b maximize:NO];}});}
 - (void)checkPID:(pid_t)pid{dispatch_async(self.queue,^{if(![self authorized])return;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self enforce:b maximize:NO];});}
 - (void)removePID:(pid_t)pid{dispatch_async(self.queue,^{if(self.drag.pid==pid)self.drag=nil;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self remove:b];});}
 @end
