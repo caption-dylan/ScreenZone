@@ -83,5 +83,23 @@ int main(void){
  SZRect upper={-800,-1080,1920,1080};
  assert(SZIsCrossDisplayMove((SZRect){100,20,600,400},(SZRect){-300,-900,500,350},screenA,upper,250,35,-150,-880));
  assert(SZIntersectionArea((SZRect){1300,0,300,100},screenB)==16000);
+ // Three or more narrow zones: exact cursor hit beats overlap and preview.
+ SZRect c1={0,24,478,876},c2={480,24,478,876},c3={960,24,480,876};
+ SZRect wide={440,40,850,650};
+ assert(SZConfirmedDropScore(wide,c3,961,60,false)>SZConfirmedDropScore(wide,c2,961,60,true));
+ assert(SZConfirmedDropScore(wide,c3,1439,60,false)>0);
+ assert(SZConfirmedDropScore(wide,c1,1439,60,true)<0);
+ assert(SZConfirmedDropScore((SZRect){0,40,900,650},c3,1250,60,false)>=10);
+ assert(SZConfirmedDropScore(wide,c3,959,60,true)>0);
+ assert(SZConfirmedDropScore(wide,c2,970,60,true)<0);
+ assert(SZConfirmedDropScore(wide,c2,480,60,false)>SZConfirmedDropScore(wide,c1,480,60,true));
+ SZRect topRight={960,24,480,438},bottomRight={960,464,480,436};
+ assert(SZConfirmedDropScore(wide,bottomRight,961,465,false)>SZConfirmedDropScore(wide,topRight,961,465,true));
+ // A wide app hits a screen edge and moves less than its pointer.
+ assert(SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){200,40,1000,700},850,0));
+ assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){100,40,1000,700},850,0));
+ assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){200,40,900,700},850,0));
+ assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){100,100,1000,700},850,0));
+ assert(SZRectNear(SZPlacementForZone(wide,c3,false),(SZRect){960,40,480,650},0));
  return 0;
 }

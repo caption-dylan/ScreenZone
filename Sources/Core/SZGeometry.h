@@ -12,6 +12,9 @@ SZRect SZReflowWindow(SZRect window,SZRect oldZone,SZRect newZone);
 bool SZRectNear(SZRect a,SZRect b,double tolerance);
 double SZOverlapFraction(SZRect window,SZRect zone);
 double SZPointInset(SZRect zone,double x,double y);
+// Only use after actual window translation has been confirmed.
+double SZConfirmedDropScore(SZRect window,SZRect zone,double x,double y,bool previous);
+bool SZIsTitlebarMove(SZRect start,SZRect current,double dx,double dy);
 double SZDropScore(SZRect window,SZRect zone,double x,double y,bool previous);
 bool SZPointInZone(SZRect zone,double x,double y);
 // Cross-display moves may include native changes to the window's size.

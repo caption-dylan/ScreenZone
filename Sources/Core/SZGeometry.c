@@ -87,6 +87,24 @@ double SZDropScore(SZRect w,SZRect z,double x,double y,bool previous){
  double intent=inset>=12?2:inset>=0?.15:0;
  return intent+overlap+(center?.15:0)+(previous?.10:0);
 }
+double SZConfirmedDropScore(SZRect w,SZRect z,double x,double y,bool previous){
+ if(!SZValid(w)||!SZValid(z)||!isfinite(x)||!isfinite(y))return -1;
+ // Exact leaf hit always wins, even if a wide window still covers another
+ // leaf or native screen-edge constraints prevent it following the cursor.
+ if(SZPointInZone(z,x,y))return 10+SZOverlapFraction(w,z);
+ // Only score a nearby gap if the pointer is outside every exact leaf.
+ double inset=SZPointInset(z,x,y);
+ if(inset < -4)return -1;
+ return 1+inset*.1+SZOverlapFraction(w,z)*.25+(previous?.04:0);
+}
+bool SZIsTitlebarMove(SZRect start,SZRect current,double dx,double dy){
+ if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
+ double d=hypot(dx,dy),mx=current.x-start.x,my=current.y-start.y,m=hypot(mx,my);
+ // On an edge a window may move only a small fraction of pointer travel.
+ // A genuine translation with unchanged size and aligned direction is needed.
+ if(d<8||m<6||fabs(current.w-start.w)>3||fabs(current.h-start.h)>3)return false;
+ return (mx*dx+my*dy)/(d*m)>=.70&&m<=d*1.5+20;
+}
 bool SZPointInZone(SZRect z,double x,double y){
  return SZValid(z)&&isfinite(x)&&isfinite(y)&&x>=z.x&&x<z.x+z.w&&y>=z.y&&y<z.y+z.h;
 }
