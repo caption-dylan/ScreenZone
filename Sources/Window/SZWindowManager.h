@@ -14,6 +14,9 @@
 - (void)endLiveLayout:(NSUInteger)token zones:(NSDictionary<NSString *,NSValue *> *)zones primaryTop:(CGFloat)top commit:(BOOL)commit;
 - (void)checkPID:(pid_t)pid;
 - (void)finishMouseInteraction;
+// Native title-bar Zoom may animate after the final AX notification.
+- (void)verifyNativeZoomPID:(pid_t)pid;
+- (void)cancelZoomVerification;
 // Points use global AX/Quartz coordinates (primary display top-left).
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token;
 - (void)sampleDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *zone))completion;

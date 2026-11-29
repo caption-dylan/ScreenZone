@@ -67,5 +67,11 @@ int main(void){
  SZRect negativeZone={-900,-700,450,500};
  assert(SZRectNear(SZPlacementForZone((SZRect){-950,-600,250,200},negativeZone,false),(SZRect){-900,-600,250,200},0));
  assert(!SZValid(SZPlacementForZone((SZRect){0,0,0,20},placementZone,false)));
+ // Native title-bar Zoom may request the entire screen, even when
+ // automatic maximize-on-placement is off. Clamp its result to the bound zone.
+ SZRect zoomZone={502,24,500,576},nativeZoom={0,24,1002,576};
+ assert(SZRectNear(SZClamp(nativeZoom,zoomZone),zoomZone,0));
+ assert(SZRectNear(SZClamp((SZRect){502,40,500,250},zoomZone),(SZRect){502,40,500,250},0));
+ assert(SZRectNear(SZClamp((SZRect){-1600,-800,1600,800},(SZRect){-800,-800,800,800}),(SZRect){-800,-800,800,800},0));
  return 0;
 }

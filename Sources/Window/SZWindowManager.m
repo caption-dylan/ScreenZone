@@ -113,6 +113,9 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,SZPIDObserver *> *observers;
 @property(nonatomic) BOOL managementPaused,liveActive,automaticReassignment,maximizeNewPlacement;
 @property(nonatomic) NSUInteger liveToken;
+@property(nonatomic) NSUInteger zoomEpoch;
+@property(nonatomic,strong) SZBinding *zoomBinding;
+@property(nonatomic) BOOL zoomFinalProbe;
 @property(nonatomic,strong) NSDictionary *pendingLiveRequest;
 @property(nonatomic) BOOL liveDrainScheduled;
 - (void)drainLiveRequest;
@@ -133,7 +136,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (instancetype)init{if((self=[super init])){_queue=dispatch_queue_create("ScreenZone.AX",DISPATCH_QUEUE_SERIAL);_bindings=[NSMutableArray array];_observers=[NSMutableDictionary dictionary];_automaticReassignment=YES;_maximizeNewPlacement=YES;}return self;}
 - (void)message:(NSString *)s{dispatch_async(dispatch_get_main_queue(),^{if(self.report)self.report(s);});}
 - (SZBinding *)binding:(AXUIElementRef)e{for(SZBinding *b in self.bindings)if(CFEqual(b.element,e))return b;return nil;}
-- (void)remove:(SZBinding *)b{b.generation++;SZPIDObserver *o=self.observers[@(b.pid)];if(o)for(int i=0;i<5;i++)AXObserverRemoveNotification(o.observer,b.element,notifications()[i]);[self.bindings removeObjectIdenticalTo:b];BOOL used=NO;for(SZBinding *x in self.bindings)if(x.pid==b.pid)used=YES;if(!used)[self.observers removeObjectForKey:@(b.pid)];}
+- (void)remove:(SZBinding *)b{if(self.zoomBinding==b){self.zoomEpoch++;self.zoomBinding=nil;}b.generation++;SZPIDObserver *o=self.observers[@(b.pid)];if(o)for(int i=0;i<5;i++)AXObserverRemoveNotification(o.observer,b.element,notifications()[i]);[self.bindings removeObjectIdenticalTo:b];BOOL used=NO;for(SZBinding *x in self.bindings)if(x.pid==b.pid)used=YES;if(!used)[self.observers removeObjectForKey:@(b.pid)];}
 - (BOOL)observe:(SZBinding *)b{SZPIDObserver *o=self.observers[@(b.pid)];if(!o){AXObserverRef ref=NULL;if(AXObserverCreate(b.pid,callback,&ref)!=kAXErrorSuccess)return NO;o=[SZPIDObserver new];o.observer=ref;self.observers[@(b.pid)]=o;CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(ref),kCFRunLoopCommonModes);}
  BOOL required=YES;for(int i=0;i<5;i++){AXError err=AXObserverAddNotification(o.observer,b.element,notifications()[i],(__bridge void *)self);if(i<3&&err!=kAXErrorSuccess&&err!=kAXErrorNotificationAlreadyRegistered)required=NO;}return required;}
 - (BOOL)authorized{if(AXIsProcessTrusted())return YES;for(SZBinding *b in self.bindings.copy)[self remove:b];[self message:@"辅助功能权限不可用，窗口管理已停止"];return NO;}
@@ -160,12 +163,20 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   if(b.deferredChecks<250){b.deferredChecks++;[self schedule:b delay:80];}return;
  }
  b.pendingInteraction=NO;b.deferredChecks=0;
- SZRect old,actual;if(!frame(b.element,&old)){b.unsupported=YES;[self message:@"无法读取窗口，已暂停该绑定"];return;}
+ BOOL zoom=self.zoomBinding==b;
+ SZRect old,actual;if(!frame(b.element,&old)){
+  if(zoom&&!self.zoomFinalProbe)return;
+  if(b.retryCount<2){b.retryCount++;[self schedule:b delay:b.retryCount==1?100:300];return;}
+  b.unsupported=YES;[self message:@"无法读取窗口，已暂停该绑定"];return;
+ }
  if(!max&&!b.layoutPending&&SZContains(b.target,old,.5)){b.lastFrame=old;b.retryCount=0;return;}
- SZRect target=max?b.target:b.layoutPending?SZClamp(b.pendingLayoutFrame,b.target):SZConstrainInteraction(b.lastFrame,old,b.target);
+ SZRect target=max?b.target:b.layoutPending?SZClamp(b.pendingLayoutFrame,b.target):zoom?SZClamp(old,b.target):SZConstrainInteraction(b.lastFrame,old,b.target);
  if(!max&&CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){b.pendingInteraction=YES;[self schedule:b delay:80];return;}
  BOOL ok=apply(b.element,old,target)&&frame(b.element,&actual)&&SZContains(b.target,actual,1);
  if(ok){b.lastFrame=actual;b.layoutPending=NO;b.retryCount=0;return;}
+ // A native animation may overwrite an AX write. The finite zoom probes own
+ // recovery during the animation, avoiding premature suspension or retry storms.
+ if(zoom&&!self.zoomFinalProbe)return;
  if(b.retryCount<2){b.retryCount++;[self schedule:b delay:b.retryCount==1?100:300];return;}
  b.unsupported=YES;[self message:@"窗口拒绝约束或最小尺寸过大，已暂停该绑定"];
 }
@@ -178,6 +189,31 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  for(SZBinding *b in self.bindings.copy)if(b.pendingInteraction){b.generation++;b.scheduled=NO;[self schedule:b delay:40];}
 }
 - (void)finishMouseInteraction{dispatch_async(self.queue,^{[self completePendingInteraction];});}
+- (void)cancelZoomVerification{dispatch_async(self.queue,^{self.zoomEpoch++;self.zoomBinding=nil;});}
+- (void)verifyNativeZoomPID:(pid_t)pid{
+ dispatch_async(self.queue,^{
+  self.zoomEpoch++;self.zoomBinding=nil;self.drag=nil;[self completePendingInteraction];
+  if(self.managementPaused||self.liveActive||!self.bindings.count||![self authorized])return;
+  AXUIElementRef current=focused(pid);if(!current)return;
+  SZBinding *b=[self binding:current];CFRelease(current);
+  if(!b||!b.available)return;
+  // A fresh explicit gesture may recover a temporarily suspended binding.
+  b.unsupported=NO;b.retryCount=0;b.generation++;b.scheduled=NO;b.pendingInteraction=NO;
+  self.zoomBinding=b;NSUInteger epoch=self.zoomEpoch;
+  const NSUInteger delays[]={50,150,320,650,1100};
+  for(NSUInteger i=0;i<sizeof(delays)/sizeof(delays[0]);i++){
+   BOOL final=i==sizeof(delays)/sizeof(delays[0])-1;
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)delays[i]*NSEC_PER_MSEC),self.queue,^{
+    if(epoch!=self.zoomEpoch||self.zoomBinding!=b)return;
+    if(self.managementPaused||self.liveActive||![self.bindings containsObject:b]){self.zoomEpoch++;self.zoomBinding=nil;return;}
+    self.zoomFinalProbe=final;
+    [self enforce:b maximize:NO];
+    self.zoomFinalProbe=NO;
+    if(final&&self.zoomBinding==b){self.zoomBinding=nil;}
+   });
+  }
+ });
+}
 - (void)setAutoReassign:(BOOL)enabled{dispatch_async(self.queue,^{self.automaticReassignment=enabled;});}
 - (void)setMaximizeOnPlacement:(BOOL)enabled{dispatch_async(self.queue,^{self.maximizeNewPlacement=enabled;});}
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token{
@@ -296,7 +332,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 }
 - (void)beginLiveLayout:(NSUInteger)token{
  dispatch_async(self.queue,^{
-  self.drag=nil;self.liveToken=token;self.liveActive=YES;
+  self.drag=nil;self.zoomEpoch++;self.zoomBinding=nil;self.liveToken=token;self.liveActive=YES;
   BOOL canWrite=!self.managementPaused&&AXIsProcessTrusted();
   NSArray *windows=canWrite?visibleWindowMetadata():@[];
   for(SZBinding *b in self.bindings.copy){
@@ -373,7 +409,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 }
 - (void)refreshZones:(NSDictionary *)zones primaryTop:(CGFloat)top{
  dispatch_async(self.queue,^{
-  self.drag=nil;self.dragZones=zones.copy;self.primaryTop=top;
+  self.drag=nil;self.zoomEpoch++;self.zoomBinding=nil;self.dragZones=zones.copy;self.primaryTop=top;
   for(SZBinding *b in self.bindings.copy){
    NSValue *v=zones[b.zone];b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;b.available=v!=nil;
    if(!v)continue;
@@ -386,7 +422,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   }
  });
 }
-- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;self.drag=nil;for(SZBinding *b in self.bindings.copy){b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;if(!p)[self enforce:b maximize:NO];}});}
+- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;self.drag=nil;self.zoomEpoch++;self.zoomBinding=nil;for(SZBinding *b in self.bindings.copy){b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;if(!p)[self enforce:b maximize:NO];}});}
 - (void)checkPID:(pid_t)pid{dispatch_async(self.queue,^{if(![self authorized])return;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self enforce:b maximize:NO];});}
 - (void)removePID:(pid_t)pid{dispatch_async(self.queue,^{if(self.drag.pid==pid)self.drag=nil;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self remove:b];});}
 @end
