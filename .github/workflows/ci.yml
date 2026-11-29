@@ -30,7 +30,7 @@ jobs:
           done
           xcodebuild -version
           bash Scripts/package.sh
-          if [[ "$(xcodebuild -version | awk '/^Xcode / {split($2,a,"."); print a[1]; exit}')" -ge 26 ]]; then
+          if [[ "$(xcodebuild -version | awk '/^Xcode / {split($2,a,"."); print a[1]}')" -ge 26 ]]; then
             test -s Dist/ScreenZone.app/Contents/Resources/Assets.car
           fi
       - uses: actions/upload-artifact@v4

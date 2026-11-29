@@ -18,7 +18,7 @@ height="$(sips -g pixelHeight "$source" | awk '/pixelHeight:/ {print $2}')"
 # For the current flat PNG, generate a single full-bleed artwork layer.
 major="${XCODE_VERSION_MAJOR:-}"
 if [[ -z "$major" ]]; then
-    major="$(xcodebuild -version | awk '/^Xcode / {split($2,a,"."); print a[1]*100; exit}')"
+    major="$(xcodebuild -version | awk '/^Xcode / {split($2,a,"."); print a[1]*100}')"
 fi
 mode="${SCREENZONE_ICON_MODE:-auto}"
 case "$mode" in
