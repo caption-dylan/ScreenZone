@@ -15,6 +15,9 @@ double SZOverlapFraction(SZRect window,SZRect zone);
 double SZPointInset(SZRect zone,double x,double y);
 double SZDropScore(SZRect window,SZRect zone,double x,double y,bool previous);
 bool SZPointInZone(SZRect zone,double x,double y);
+// Cross-display moves may include native changes to the window's size.
+bool SZIsCrossDisplayMove(SZRect start,SZRect current,SZRect source,SZRect destination,double startX,double startY,double endX,double endY);
+double SZIntersectionArea(SZRect a,SZRect b);
 bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy);
 bool SZContains(SZRect zone,SZRect window,double tolerance);
 bool SZSplit(SZRect r,bool vertical,double ratio,double gap,double scale,SZRect *first,SZRect *second);

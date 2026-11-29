@@ -5,7 +5,7 @@
 - (void)maximizePID:(pid_t)pid;
 - (void)unbindPID:(pid_t)pid;
 - (void)removeDeletedZonesForDisplay:(NSString *)display keeping:(NSSet<NSString *> *)keep;
-- (void)refreshZones:(NSDictionary<NSString *,NSValue *> *)zones primaryTop:(CGFloat)top;
+- (void)refreshZones:(NSDictionary<NSString *,NSValue *> *)zones screens:(NSDictionary<NSString *,NSValue *> *)screens primaryTop:(CGFloat)top;
 - (void)setPaused:(BOOL)paused;
 - (void)permissionChanged;
 // Explicit divider editing is the only case where visible background windows are reflowed.
@@ -27,6 +27,7 @@
 - (void)endDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token;
 - (void)cancelDrag;
 - (void)setAutoReassign:(BOOL)enabled;
+- (void)setAutoSnapEnabled:(BOOL)enabled;
 - (void)setMaximizeOnPlacement:(BOOL)enabled;
 - (void)removePID:(pid_t)pid;
 @end
