@@ -35,6 +35,21 @@ NSDictionary *SZZones(NSDictionary *root,NSRect f,CGFloat scale){
  NSMutableDictionary *zones=[NSMutableDictionary dictionary];
  [raw enumerateKeysAndObjectsUsingBlock:^(NSString *k,NSValue *v,BOOL *stop){NSRect r=v.rectValue;r.origin.y=NSMaxY(f)-NSMaxY(r);zones[k]=[NSValue valueWithRect:r];}];return zones;
 }
+static void collectDividers(NSDictionary *node,SZRect r,NSRect screen,double scale,NSMutableArray *result){
+ if([node[@"kind"] isEqual:@"leaf"])return;
+ BOOL horizontal=[node[@"axis"] isEqual:@"y"];double ratio=[node[@"ratio"] doubleValue];SZRect a,b;
+ if(!SZSplit(r,horizontal,ratio,2,scale,&a,&b))return;
+ double c=horizontal?(a.y+a.h+b.y)/2:(a.x+a.w+b.x)/2;
+ // Center the visible line in the gap; hit area is only eight logical points wide.
+ NSRect hit=horizontal?NSMakeRect(r.x,NSMaxY(screen)-c-4,r.w,8):NSMakeRect(c-4,NSMaxY(screen)-r.y-r.h,8,r.h);
+ [result addObject:@{@"id":node[@"id"],@"horizontal":@(horizontal),@"ratio":@(ratio),@"length":@(horizontal?r.h:r.w),@"rect":[NSValue valueWithRect:hit]}];
+ collectDividers(node[@"first"],a,screen,scale,result);collectDividers(node[@"second"],b,screen,scale,result);
+}
+NSArray<NSDictionary *> *SZDividers(NSDictionary *root,NSRect frame,CGFloat scale){
+ if(!SZZones(root,frame,scale))return @[];
+ NSMutableArray *result=[NSMutableArray array];
+ collectDividers(root,(SZRect){NSMinX(frame),0,NSWidth(frame),NSHeight(frame)},frame,scale,result);return result;
+}
 NSDictionary *SZEdit(NSDictionary *root,NSString *leaf,NSString *action,double ratio){
  if([root[@"kind"] isEqual:@"leaf"]){if(![root[@"id"] isEqual:leaf])return root;
  if([action isEqual:@"x"]||[action isEqual:@"y"])return SZNode(action,.5,root,SZLeaf());return root;}

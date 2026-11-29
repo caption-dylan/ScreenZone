@@ -5,6 +5,8 @@ NSString *SZDisplayKey(NSScreen *screen);
 NSDictionary *SZLeaf(void);
 NSDictionary *SZNode(NSString *axis,double ratio,NSDictionary *a,NSDictionary *b);
 NSDictionary *SZPreset(NSInteger preset);
+// Each split has a stable identifier, screen-coordinate line, ratio and parent-axis length.
+NSArray<NSDictionary *> *SZDividers(NSDictionary *root,NSRect frame,CGFloat scale);
 NSDictionary<NSString *,NSValue *> * _Nullable SZZones(NSDictionary *root,NSRect frame,CGFloat scale);
 NSDictionary * _Nullable SZEdit(NSDictionary *root,NSString *leaf,NSString *action,double ratio);
 @interface SZLayoutStore : NSObject

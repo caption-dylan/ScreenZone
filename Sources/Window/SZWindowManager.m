@@ -111,7 +111,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic,strong) dispatch_queue_t queue;
 @property(nonatomic,strong) NSMutableArray<SZBinding *> *bindings;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,SZPIDObserver *> *observers;
-@property(nonatomic) BOOL managementPaused,liveActive,autoReassign;
+@property(nonatomic) BOOL managementPaused,liveActive,automaticReassignment;
 @property(nonatomic) NSUInteger liveToken;
 @property(nonatomic,strong) NSDictionary *pendingLiveRequest;
 @property(nonatomic) BOOL liveDrainScheduled;
@@ -130,7 +130,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 static void callback(AXObserverRef o,AXUIElementRef e,CFStringRef n,void *context){SZWindowManager *manager=(__bridge SZWindowManager *)context;[manager event:e destroyed:CFEqual(n,kAXUIElementDestroyedNotification)];}
 static const CFStringRef *notifications(void){static const CFStringRef values[]={CFSTR("AXMoved"),CFSTR("AXResized"),CFSTR("AXUIElementDestroyed"),CFSTR("AXWindowMiniaturized"),CFSTR("AXWindowDeminiaturized")};return values;}
 @implementation SZWindowManager
-- (instancetype)init{if((self=[super init])){_queue=dispatch_queue_create("ScreenZone.AX",DISPATCH_QUEUE_SERIAL);_bindings=[NSMutableArray array];_observers=[NSMutableDictionary dictionary];_autoReassign=YES;}return self;}
+- (instancetype)init{if((self=[super init])){_queue=dispatch_queue_create("ScreenZone.AX",DISPATCH_QUEUE_SERIAL);_bindings=[NSMutableArray array];_observers=[NSMutableDictionary dictionary];_automaticReassignment=YES;}return self;}
 - (void)message:(NSString *)s{dispatch_async(dispatch_get_main_queue(),^{if(self.report)self.report(s);});}
 - (SZBinding *)binding:(AXUIElementRef)e{for(SZBinding *b in self.bindings)if(CFEqual(b.element,e))return b;return nil;}
 - (void)remove:(SZBinding *)b{b.generation++;SZPIDObserver *o=self.observers[@(b.pid)];if(o)for(int i=0;i<5;i++)AXObserverRemoveNotification(o.observer,b.element,notifications()[i]);[self.bindings removeObjectIdenticalTo:b];BOOL used=NO;for(SZBinding *x in self.bindings)if(x.pid==b.pid)used=YES;if(!used)[self.observers removeObjectForKey:@(b.pid)];}
@@ -178,7 +178,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  for(SZBinding *b in self.bindings.copy)if(b.pendingInteraction){b.generation++;b.scheduled=NO;[self schedule:b delay:40];}
 }
 - (void)finishMouseInteraction{dispatch_async(self.queue,^{[self completePendingInteraction];});}
-- (void)setAutoReassign:(BOOL)enabled{dispatch_async(self.queue,^{self.autoReassign=enabled;});}
+- (void)setAutoReassign:(BOOL)enabled{dispatch_async(self.queue,^{self.automaticReassignment=enabled;});}
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token{
  dispatch_async(self.queue,^{
   self.drag=nil;
@@ -224,7 +224,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  SZRect expanded={current.x-24,current.y-24,current.w+48,current.h+48};
  if(!drag.movementConfirmed||hypot(current.x-drag.initial.x,current.y-drag.initial.y)<6||!SZPointInZone(expanded,point.x,point.y))return nil;
  SZBinding *binding=[self binding:drag.element];
- if(binding&&!option&&!self.autoReassign)return nil;
+ if(binding&&!option&&!self.automaticReassignment)return nil;
  NSString *best=nil;double bestScore=-1;
  for(NSString *key in [self.dragZones.allKeys sortedArrayUsingSelector:@selector(compare:)]){
   SZRect z=convert(self.dragZones[key].rectValue,self.primaryTop);
