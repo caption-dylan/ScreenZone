@@ -34,6 +34,46 @@ static BOOL ordinary(AXUIElementRef e){CFTypeRef role=attr(e,kAXRoleAttribute),s
 @implementation SZBinding
 - (void)dealloc{if(_element)CFRelease(_element);}
 @end
+// Own the exact AX element captured at mouse-down; never resolve a different focused window on drop.
+@interface SZDragSession:NSObject
+@property(nonatomic,assign) AXUIElementRef element;
+@property(nonatomic) pid_t pid;
+@property(nonatomic) NSUInteger token;
+@property(nonatomic) NSPoint origin;
+@property(nonatomic) SZRect initial;
+@property(nonatomic,copy) NSString *previewZone;
+@end
+@implementation SZDragSession
+- (void)dealloc{if(_element)CFRelease(_element);}
+@end
+static BOOL isWindow(AXUIElementRef element){
+ CFTypeRef role=attr(element,kAXRoleAttribute);BOOL result=role&&CFEqual(role,kAXWindowRole);if(role)CFRelease(role);return result;
+}
+static AXUIElementRef windowAtPoint(NSPoint point,pid_t fallbackPID){
+ AXUIElementRef system=AXUIElementCreateSystemWide(),hit=NULL;
+ AXUIElementSetMessagingTimeout(system,.15);
+ AXError err=AXUIElementCopyElementAtPosition(system,(float)point.x,(float)point.y,&hit);CFRelease(system);
+ if(err==kAXErrorSuccess&&hit){
+  AXUIElementSetMessagingTimeout(hit,.15);
+  if(isWindow(hit))return hit;
+  CFTypeRef window=attr(hit,kAXWindowAttribute);
+  if(window&&CFGetTypeID(window)==AXUIElementGetTypeID()&&isWindow((AXUIElementRef)window)){CFRelease(hit);return (AXUIElementRef)window;}
+  if(window)CFRelease(window);
+  // Some custom-titlebar applications expose only a parent chain.
+  for(int i=0;i<8;i++){
+   CFTypeRef parent=attr(hit,kAXParentAttribute);CFRelease(hit);hit=NULL;
+   if(!parent)break;
+   if(CFGetTypeID(parent)!=AXUIElementGetTypeID()){CFRelease(parent);break;}
+   hit=(AXUIElementRef)parent;AXUIElementSetMessagingTimeout(hit,.15);
+   if(isWindow(hit))return hit;
+  }
+  if(hit)CFRelease(hit);
+ }else if(hit)CFRelease(hit);
+ // Conservative fallback: the previously active window's top strip only.
+ AXUIElementRef candidate=focused(fallbackPID);SZRect r;
+ if(candidate&&frame(candidate,&r)&&point.x>=r.x&&point.x<r.x+r.w&&point.y>=r.y&&point.y<r.y+fmin(60,r.h))return candidate;
+ if(candidate)CFRelease(candidate);return NULL;
+}
 @interface SZPIDObserver:NSObject
 @property(nonatomic,assign) AXObserverRef observer;
 @end
@@ -45,6 +85,12 @@ static BOOL ordinary(AXUIElementRef e){CFTypeRef role=attr(e,kAXRoleAttribute),s
 @property(nonatomic,strong) NSMutableArray<SZBinding *> *bindings;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,SZPIDObserver *> *observers;
 @property(nonatomic) BOOL managementPaused;
+@property(nonatomic,strong) SZDragSession *drag;
+@property(nonatomic,copy) NSDictionary<NSString *,NSValue *> *dragZones;
+@property(nonatomic) CGFloat primaryTop;
+- (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target;
+- (void)completePendingInteraction;
+- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point option:(BOOL)option;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
 - (void)enforce:(SZBinding *)b maximize:(BOOL)max;
 - (void)schedule:(SZBinding *)b delay:(NSUInteger)ms;
@@ -72,6 +118,10 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  if(app.hidden||flag(b.element,CFSTR("AXFullScreen"))||flag(b.element,kAXMinimizedAttribute))return;
  // Only manipulate windows that are positively identified as the focused window of the active app.
  if(!app.active)return;AXUIElementRef current=focused(b.pid);BOOL same=current&&CFEqual(current,b.element);if(current)CFRelease(current);if(!same)return;
+ // A captured drag must finish its drop decision before the original binding is corrected.
+ if(!max&&self.drag&&CFEqual(self.drag.element,b.element)){
+  b.pendingInteraction=YES;return;
+ }
  // Do not compete with native mouse dragging/resizing. Poll only a pending bound window, for at most 20 seconds.
  if(!max&&CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
   if(!b.pendingInteraction){b.pendingInteraction=YES;b.deferredChecks=0;b.retryCount=0;}
@@ -91,12 +141,77 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  SZBinding *b=[self binding:e];CFRelease(e);if(!b)return;if(destroyed){[self remove:b];return;}
  if(b.unsupported||self.managementPaused)return;[self schedule:b delay:40];
  });}
-- (void)finishMouseInteraction{dispatch_async(self.queue,^{if(self.managementPaused)return;for(SZBinding *b in self.bindings.copy)if(b.pendingInteraction){b.generation++;b.scheduled=NO;[self schedule:b delay:40];}});}
+- (void)completePendingInteraction{
+ if(self.managementPaused)return;
+ for(SZBinding *b in self.bindings.copy)if(b.pendingInteraction){b.generation++;b.scheduled=NO;[self schedule:b delay:40];}
+}
+- (void)finishMouseInteraction{dispatch_async(self.queue,^{[self completePendingInteraction];});}
+- (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token{
+ dispatch_async(self.queue,^{
+  self.drag=nil;
+  if(self.managementPaused||!self.dragZones.count||!AXIsProcessTrusted())return;
+  AXUIElementRef e=windowAtPoint(point,pid);if(!e)return;
+  pid_t actualPID=0;SZRect initial;
+  if(AXUIElementGetPid(e,&actualPID)!=kAXErrorSuccess||actualPID<=0||actualPID==getpid()||!frame(e,&initial)||!SZPointInZone(initial,point.x,point.y)){
+   CFRelease(e);return;
+  }
+  SZDragSession *drag=[SZDragSession new];drag.element=e;drag.pid=actualPID;drag.initial=initial;drag.origin=point;drag.token=token;self.drag=drag;
+ });
+}
+- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point option:(BOOL)option{
+ if(!drag||self.managementPaused||!AXIsProcessTrusted())return nil;
+ NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:drag.pid];
+ if(!app||app.terminated||app.hidden||!app.active)return nil;
+ SZRect current;
+ if(!frame(drag.element,&current)||!SZIsWindowMove(drag.initial,current,point.x-drag.origin.x,point.y-drag.origin.y))return nil;
+ SZBinding *binding=[self binding:drag.element];
+ if(binding&&!option)return nil;
+ // Keep preview stable within 3 points of its previous boundary; release always uses exact hit.
+ for(NSString *key in self.dragZones){
+  if(binding&&[binding.zone isEqual:key])continue;
+  if(SZPointInZone(convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y))return key;
+ }
+ return nil;
+}
+- (void)sampleDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *))completion{
+ dispatch_async(self.queue,^{
+  NSString *zone=nil;SZDragSession *drag=self.drag;
+  if(drag&&drag.token==token){
+   zone=[self dropZoneForDrag:drag point:point option:option];
+   if(drag.previewZone&&(!zone||![zone isEqual:drag.previewZone])&&[self.dragZones objectForKey:drag.previewZone]){
+    SZRect z=convert(self.dragZones[drag.previewZone].rectValue,self.primaryTop);
+    SZRect padded={z.x-3,z.y-3,z.w+6,z.h+6};SZRect current;
+    SZBinding *binding=[self binding:drag.element];
+    if((!binding||option)&&AXIsProcessTrusted()&&SZPointInZone(padded,point.x,point.y)&&frame(drag.element,&current)&&SZIsWindowMove(drag.initial,current,point.x-drag.origin.x,point.y-drag.origin.y))zone=drag.previewZone;
+   }
+   drag.previewZone=zone;
+  }
+  dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(zone);});
+ });
+}
+- (void)endDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token{
+ dispatch_async(self.queue,^{
+  SZDragSession *drag=self.drag;
+  if(!drag||drag.token!=token){[self completePendingInteraction];return;}
+  NSString *zone=[self dropZoneForDrag:drag point:point option:option];self.drag=nil;
+  if(zone&&!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
+   AXUIElementRef current=focused(drag.pid);BOOL same=current&&CFEqual(current,drag.element);if(current)CFRelease(current);
+   NSValue *value=self.dragZones[zone];
+   if(same&&value)[self bindElement:drag.element pid:drag.pid zone:zone target:convert(value.rectValue,self.primaryTop)];
+  }
+  [self completePendingInteraction];
+ });
+}
+- (void)cancelDrag{dispatch_async(self.queue,^{self.drag=nil;[self completePendingInteraction];});}
 - (void)bindPID:(pid_t)pid zone:(NSString *)zone frame:(NSRect)r primaryTop:(CGFloat)top{dispatch_async(self.queue,^{
  if(self.managementPaused||![self authorized])return;
  AXUIElementRef e=focused(pid);if(!e){[self message:@"没有可用的前台窗口"];return;}
- SZRect original,actual,target=convert(r,top);if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){CFRelease(e);[self message:@"窗口不可移动或不可调整尺寸"];return;}
- SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=e;b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
+ [self bindElement:e pid:pid zone:zone target:convert(r,top)];CFRelease(e);
+ });}
+- (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target{
+ if(self.managementPaused||![self authorized])return;
+ SZRect original,actual;if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){[self message:@"窗口不可移动或不可调整尺寸"];return;}
+ SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=(AXUIElementRef)CFRetain(e);b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
  if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
  if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){SZRect now;if(frame(e,&now))apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;[self message:@"换区失败，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
  [self.bindings addObject:b];
@@ -104,13 +219,14 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){
  SZRect now;if(frame(e,&now))apply(e,now,original);[self remove:b];[self message:@"窗口不适配该区域，已尝试恢复原尺寸"];return;}
  b.lastFrame=actual;[self message:@"窗口已绑定"];
- });}
+
+}
 - (void)forFocused:(pid_t)pid block:(void(^)(SZBinding *))block{dispatch_async(self.queue,^{if(![self authorized])return;AXUIElementRef e=focused(pid);if(!e)return;SZBinding *b=[self binding:e];CFRelease(e);if(b)block(b);else[self message:@"当前窗口尚未绑定"];});}
 - (void)maximizePID:(pid_t)pid{[self forFocused:pid block:^(SZBinding *b){b.unsupported=NO;b.retryCount=0;[self enforce:b maximize:YES];}];}
 - (void)unbindPID:(pid_t)pid{[self forFocused:pid block:^(SZBinding *b){[self remove:b];[self message:@"已解除绑定"]; }];}
 - (void)removeDeletedZonesForDisplay:(NSString *)display keeping:(NSSet<NSString *> *)keep{dispatch_async(self.queue,^{NSString *prefix=[display stringByAppendingString:@"/"];for(SZBinding *b in self.bindings.copy)if([b.zone hasPrefix:prefix]&&![keep containsObject:b.zone])[self remove:b];});}
-- (void)refreshZones:(NSDictionary *)zones primaryTop:(CGFloat)top{dispatch_async(self.queue,^{for(SZBinding *b in self.bindings.copy){NSValue *v=zones[b.zone];b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;b.available=v!=nil;if(v){b.target=convert(v.rectValue,top);b.unsupported=NO;[self enforce:b maximize:NO];}}});}
-- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;for(SZBinding *b in self.bindings.copy){b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;if(!p)[self enforce:b maximize:NO];}});}
+- (void)refreshZones:(NSDictionary *)zones primaryTop:(CGFloat)top{dispatch_async(self.queue,^{self.drag=nil;self.dragZones=zones.copy;self.primaryTop=top;for(SZBinding *b in self.bindings.copy){NSValue *v=zones[b.zone];b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;b.available=v!=nil;if(v){b.target=convert(v.rectValue,top);b.unsupported=NO;[self enforce:b maximize:NO];}}});}
+- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;self.drag=nil;for(SZBinding *b in self.bindings.copy){b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;if(!p)[self enforce:b maximize:NO];}});}
 - (void)checkPID:(pid_t)pid{dispatch_async(self.queue,^{if(![self authorized])return;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self enforce:b maximize:NO];});}
-- (void)removePID:(pid_t)pid{dispatch_async(self.queue,^{for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self remove:b];});}
+- (void)removePID:(pid_t)pid{dispatch_async(self.queue,^{if(self.drag.pid==pid)self.drag=nil;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self remove:b];});}
 @end

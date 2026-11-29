@@ -18,5 +18,17 @@ int main(void){
  r=SZConstrainInteraction(prev,(SZRect){100,100,400,900},zone);assert(r.y==100&&r.h==500);
  r=SZConstrainInteraction(prev,(SZRect){-250,-200,400,300},zone);assert(r.x==0&&r.y==0&&r.w==400&&r.h==300);
  r=SZConstrainInteraction(prev,(SZRect){-100,-80,600,480},zone);assert(r.x==0&&r.y==0&&r.w==500&&r.h==400);
+ // Half-open hit testing: shared boundary belongs to exactly one zone.
+ assert(SZPointInZone((SZRect){-800,-300,400,300},-800,-300));
+ assert(!SZPointInZone((SZRect){-800,-300,400,300},-400,-100));
+ assert(SZPointInZone((SZRect){-400,-300,400,300},-400,-100));
+ assert(!SZPointInZone((SZRect){0,0,100,100},NAN,0));
+ // Window translation, text/file drag, click, resize and unrelated geometry changes.
+ SZRect initial={-500,50,400,300};
+ assert(SZIsWindowMove(initial,(SZRect){-200,80,400,300},300,30));
+ assert(!SZIsWindowMove(initial,initial,300,30));
+ assert(!SZIsWindowMove(initial,(SZRect){-498,50,400,300},2,0));
+ assert(!SZIsWindowMove(initial,(SZRect){-200,80,500,300},300,30));
+ assert(!SZIsWindowMove(initial,(SZRect){-200,80,400,300},10,300));
  return 0;
 }

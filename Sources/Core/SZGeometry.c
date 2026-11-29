@@ -20,6 +20,17 @@ SZRect SZConstrainInteraction(SZRect previous,SZRect w,SZRect z){
  constrainAxis(previous.y,previous.h,w.y,w.h,z.y,z.h,&r.y,&r.h);
  return SZClamp(r,z);
 }
+bool SZPointInZone(SZRect z,double x,double y){
+ return SZValid(z)&&isfinite(x)&&isfinite(y)&&x>=z.x&&x<z.x+z.w&&y>=z.y&&y<z.y+z.h;
+}
+bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy){
+ if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
+ // Actual translation must track the pointer and preserve size. Reject content drags and resizing.
+ double distance=hypot(dx,dy),mx=current.x-start.x,my=current.y-start.y;
+ if(distance<8||hypot(mx,my)<6||fabs(current.w-start.w)>2||fabs(current.h-start.h)>2)return false;
+ double tolerance=fmin(30,fmax(10,distance*.15));
+ return hypot(mx-dx,my-dy)<=tolerance;
+}
 bool SZContains(SZRect z,SZRect w,double e){return SZValid(z)&&SZValid(w)&&e>=0&&w.x>=z.x-e&&w.y>=z.y-e&&w.x+w.w<=z.x+z.w+e&&w.y+w.h<=z.y+z.h+e;}
 bool SZSplit(SZRect r,bool vertical,double ratio,double gap,double scale,SZRect *a,SZRect *b){
  if(!SZValid(r)||!a||!b||!isfinite(ratio)||ratio<=0||ratio>=1||!isfinite(gap)||gap<0||!isfinite(scale)||scale<=0)return false;
