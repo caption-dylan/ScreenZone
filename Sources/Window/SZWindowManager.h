@@ -7,6 +7,11 @@
 - (void)removeDeletedZonesForDisplay:(NSString *)display keeping:(NSSet<NSString *> *)keep;
 - (void)refreshZones:(NSDictionary<NSString *,NSValue *> *)zones primaryTop:(CGFloat)top;
 - (void)setPaused:(BOOL)paused;
+- (void)permissionChanged;
+// Explicit divider editing is the only case where visible background windows are reflowed.
+- (void)beginLiveLayout:(NSUInteger)token;
+- (void)updateLiveLayout:(NSUInteger)token zones:(NSDictionary<NSString *,NSValue *> *)zones primaryTop:(CGFloat)top;
+- (void)endLiveLayout:(NSUInteger)token zones:(NSDictionary<NSString *,NSValue *> *)zones primaryTop:(CGFloat)top commit:(BOOL)commit;
 - (void)checkPID:(pid_t)pid;
 - (void)finishMouseInteraction;
 // Points use global AX/Quartz coordinates (primary display top-left).
