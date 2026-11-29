@@ -13,12 +13,15 @@
 @property pid_t lastPID;
 @property BOOL paused,hidden,sleeping;
 @property(nonatomic,strong) NSString *status;
+@property(nonatomic,strong) id mouseUpMonitor,localMouseUpMonitor;
 @end
 @implementation SZApp
 - (CGFloat)primaryTop{return NSMaxY(NSScreen.screens.firstObject.frame);}
 - (void)applicationDidFinishLaunching:(NSNotification *)n{
  self.store=[SZLayoutStore new];self.overlay=[SZOverlay new];self.manager=[SZWindowManager new];self.status=self.store.warning;
  __weak SZApp *weak=self;self.manager.report=^(NSString *s){weak.status=s;weak.item.button.toolTip=s;};
+ self.mouseUpMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^(NSEvent *event){[weak.manager finishMouseInteraction];}];
+ self.localMouseUpMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *event){[weak.manager finishMouseInteraction];return event;}];
  self.lastPID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  self.hidden=[NSUserDefaults.standardUserDefaults boolForKey:@"hideLines"];
  self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
@@ -92,6 +95,6 @@
 - (void)toggleLines:(id)sender{self.hidden=!self.hidden;[NSUserDefaults.standardUserDefaults setBool:self.hidden forKey:@"hideLines"];[self reload];}
 - (void)refresh:(id)sender{[self reload];[self.manager checkPID:self.lastPID];}
 - (void)quit:(id)sender{[NSApp terminate:nil];}
-- (void)applicationWillTerminate:(NSNotification *)n{[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)applicationWillTerminate:(NSNotification *)n{if(self.mouseUpMonitor)[NSEvent removeMonitor:self.mouseUpMonitor];if(self.localMouseUpMonitor)[NSEvent removeMonitor:self.localMouseUpMonitor];[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end
 int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;__attribute__((objc_precise_lifetime)) SZApp *delegate=[SZApp new];app.delegate=delegate;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];[app run];}return 0;}

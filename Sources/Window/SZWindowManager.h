@@ -8,5 +8,6 @@
 - (void)refreshZones:(NSDictionary<NSString *,NSValue *> *)zones primaryTop:(CGFloat)top;
 - (void)setPaused:(BOOL)paused;
 - (void)checkPID:(pid_t)pid;
+- (void)finishMouseInteraction;
 - (void)removePID:(pid_t)pid;
 @end
