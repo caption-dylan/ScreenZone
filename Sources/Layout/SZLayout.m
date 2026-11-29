@@ -47,9 +47,9 @@ NSDictionary *SZEdit(NSDictionary *root,NSString *leaf,NSString *action,double r
  if(newA==a&&newB==b)return root;NSMutableDictionary *n=[root mutableCopy];n[@"first"]=newA;n[@"second"]=newB;return n;
 }
 @interface SZLayoutStore ()
-@property(nonatomic) NSMutableDictionary *roots;
-@property(nonatomic) NSURL *url;
-@property(nonatomic,readwrite) NSString *warning;
+@property(nonatomic,strong) NSMutableDictionary *roots;
+@property(nonatomic,strong) NSURL *url;
+@property(nonatomic,readwrite,copy) NSString *warning;
 @end
 @implementation SZLayoutStore
 - (instancetype)init{if((self=[super init])){
@@ -57,7 +57,7 @@ NSDictionary *SZEdit(NSDictionary *root,NSString *leaf,NSString *action,double r
  NSURL *base=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
  _url=[[base URLByAppendingPathComponent:@"ScreenZone" isDirectory:YES] URLByAppendingPathComponent:@"layouts.json"];
  NSData *data=[NSData dataWithContentsOfURL:_url];
- if(data){id obj=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];BOOL good=[obj isKindOfClass:NSDictionary.class]&&[obj[@"schemaVersion"] isEqual:@1]&&[obj[@"roots"] isKindOfClass:NSDictionary.class];
+ if(data){id obj=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];BOOL good=[obj isKindOfClass:NSDictionary.class]&&[obj[@"schemaVersion"] isEqual:@1]&&[obj[@"roots"] isKindOfClass:NSDictionary.class];
  if(good){for(id key in obj[@"roots"]){if(!validRoot(obj[@"roots"][key])){good=NO;break;}}}
  if(good)_roots=[obj[@"roots"] mutableCopy];else _warning=@"布局文件损坏，原文件已保留；请备份后手动移除再保存。";}
  }return self;}

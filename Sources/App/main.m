@@ -1,17 +1,18 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <unistd.h>
 #import "../Layout/SZLayout.h"
 #import "../Overlay/SZOverlay.h"
 #import "../Window/SZWindowManager.h"
 @interface SZApp : NSObject<NSApplicationDelegate,NSMenuDelegate>
-@property NSStatusItem *item;
-@property SZLayoutStore *store;
-@property SZOverlay *overlay;
-@property SZWindowManager *manager;
-@property NSDictionary<NSString *,NSValue *> *zones;
+@property(nonatomic,strong) NSStatusItem *item;
+@property(nonatomic,strong) SZLayoutStore *store;
+@property(nonatomic,strong) SZOverlay *overlay;
+@property(nonatomic,strong) SZWindowManager *manager;
+@property(nonatomic,strong) NSDictionary<NSString *,NSValue *> *zones;
 @property pid_t lastPID;
 @property BOOL paused,hidden,sleeping;
-@property NSString *status;
+@property(nonatomic,strong) NSString *status;
 @end
 @implementation SZApp
 - (CGFloat)primaryTop{return NSMaxY(NSScreen.screens.firstObject.frame);}
@@ -66,7 +67,7 @@
 - (void)authorize:(id)sender{AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES});}
 - (NSScreen *)screenFor:(NSString *)key{for(NSScreen *s in NSScreen.screens)if([SZDisplayKey(s) isEqual:key])return s;return nil;}
 - (BOOL)save:(NSDictionary *)root key:(NSString *)key{NSScreen *s=[self screenFor:key];if(root&&(!s||!SZZones(root,s.visibleFrame,s.backingScaleFactor))){self.status=@"分区不能小于 160 × 120 pt";return NO;}
- NSError *err=nil;if(![self.store saveRoot:root key:key error:&err]){self.status=err.localizedDescription;return NO;}self.status=@"布局已保存";[self reload];return YES;}
+ NSError *err=nil;if(![self.store saveRoot:root key:key error:&err]){self.status=err.localizedDescription;return NO;}self.status=@"布局已保存";NSDictionary *remaining=root?SZZones(root,s.visibleFrame,s.backingScaleFactor):@{};NSMutableSet *keep=[NSMutableSet set];for(NSString *z in remaining)[keep addObject:[NSString stringWithFormat:@"%@/%@",key,z]];[self.manager removeDeletedZonesForDisplay:key keeping:keep];[self reload];return YES;}
 - (void)preset:(NSMenuItem *)i{NSArray *args=i.representedObject;[self save:SZPreset([args[1] integerValue]) key:args[0]];}
 - (void)disable:(NSMenuItem *)i{[self save:nil key:i.representedObject];}
 - (void)edit:(NSMenuItem *)item{
@@ -93,4 +94,4 @@
 - (void)quit:(id)sender{[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n{[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end
-int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;SZApp *delegate=[SZApp new];app.delegate=delegate;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];[app run];}return 0;}
+int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;__attribute__((objc_precise_lifetime)) SZApp *delegate=[SZApp new];app.delegate=delegate;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];[app run];}return 0;}

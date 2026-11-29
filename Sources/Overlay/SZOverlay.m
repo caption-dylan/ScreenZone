@@ -1,11 +1,12 @@
 #import "SZOverlay.h"
+#import <math.h>
 @interface SZLineView:NSView
-@property NSArray<NSValue *> *rects;
+@property(nonatomic,copy) NSArray<NSValue *> *rects;
 @property CGFloat scale;
 @end
 @implementation SZLineView
 - (void)drawRect:(NSRect)dirty{
- BOOL dark=[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]]==NSAppearanceNameDarkAqua;
+ BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
  NSColor *color=dark?[NSColor.whiteColor colorWithAlphaComponent:.12]:[NSColor.blackColor colorWithAlphaComponent:.10];[color setFill];
  CGFloat pixel=1/MAX(1,self.scale);
  // Draw only internal edges on the gap centerline; deduplicate shared segments by using right/bottom edges.
@@ -17,7 +18,7 @@
 - (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
 @end
 @interface SZOverlay ()
-@property NSMutableArray<NSPanel *> *panels;
+@property(nonatomic,strong) NSMutableArray<NSPanel *> *panels;
 @end
 @implementation SZOverlay
 - (instancetype)init{if((self=[super init]))_panels=[NSMutableArray array];return self;}
