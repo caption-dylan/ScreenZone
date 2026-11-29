@@ -20,6 +20,26 @@ SZRect SZConstrainInteraction(SZRect previous,SZRect w,SZRect z){
  constrainAxis(previous.y,previous.h,w.y,w.h,z.y,z.h,&r.y,&r.h);
  return SZClamp(r,z);
 }
+bool SZRectNear(SZRect a,SZRect b,double tolerance){
+ return SZValid(a)&&SZValid(b)&&isfinite(tolerance)&&tolerance>=0&&fabs(a.x-b.x)<=tolerance&&fabs(a.y-b.y)<=tolerance&&fabs(a.w-b.w)<=tolerance&&fabs(a.h-b.h)<=tolerance;
+}
+static void reflowAxis(double origin,double size,double oldOrigin,double oldSize,double newOrigin,double newSize,double *outOrigin,double *outSize){
+ double leading=origin-oldOrigin,trailing=oldOrigin+oldSize-origin-size;
+ bool anchoredLeading=fabs(leading)<=2,anchoredTrailing=fabs(trailing)<=2;
+ if(anchoredLeading&&anchoredTrailing){*outOrigin=newOrigin;*outSize=newSize;return;}
+ *outSize=fmin(size,newSize);
+ if(anchoredTrailing)*outOrigin=newOrigin+newSize-*outSize;
+ else if(anchoredLeading)*outOrigin=newOrigin;
+ else *outOrigin=newOrigin+leading;
+}
+SZRect SZReflowWindow(SZRect w,SZRect oldZone,SZRect newZone){
+ if(!SZValid(w)||!SZValid(newZone))return (SZRect){0};
+ if(!SZValid(oldZone))return SZClamp(w,newZone);
+ SZRect r=w;
+ reflowAxis(w.x,w.w,oldZone.x,oldZone.w,newZone.x,newZone.w,&r.x,&r.w);
+ reflowAxis(w.y,w.h,oldZone.y,oldZone.h,newZone.y,newZone.h,&r.y,&r.h);
+ return SZClamp(r,newZone);
+}
 bool SZPointInZone(SZRect z,double x,double y){
  return SZValid(z)&&isfinite(x)&&isfinite(y)&&x>=z.x&&x<z.x+z.w&&y>=z.y&&y<z.y+z.h;
 }

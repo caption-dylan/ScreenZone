@@ -30,5 +30,17 @@ int main(void){
  assert(!SZIsWindowMove(initial,(SZRect){-498,50,400,300},2,0));
  assert(!SZIsWindowMove(initial,(SZRect){-200,80,500,300},300,30));
  assert(!SZIsWindowMove(initial,(SZRect){-200,80,400,300},10,300));
+ // A filled zone follows both edges when a divider moves, including growth.
+ SZRect oldZone={0,0,500,600},newZone={0,0,700,600};
+ r=SZReflowWindow(oldZone,oldZone,newZone);assert(SZRectNear(r,newZone,0));
+ r=SZReflowWindow((SZRect){500,0,500,600},(SZRect){500,0,500,600},(SZRect){700,0,300,600});assert(SZRectNear(r,(SZRect){700,0,300,600},0));
+ // Manually smaller windows do not unexpectedly maximize.
+ r=SZReflowWindow((SZRect){50,100,200,200},oldZone,newZone);assert(SZRectNear(r,(SZRect){50,100,200,200},0));
+ r=SZReflowWindow((SZRect){300,100,200,200},oldZone,newZone);assert(SZRectNear(r,(SZRect){500,100,200,200},0));
+ r=SZReflowWindow((SZRect){100,100,400,300},oldZone,(SZRect){-1000,-500,200,160});assert(SZContains((SZRect){-1000,-500,200,160},r,0));
+ // Every live sample derives from the original frame, so reversing returns exactly to it.
+ SZRect original={0,0,500,600};
+ r=SZReflowWindow(original,oldZone,newZone);assert(SZRectNear(r,newZone,0));
+ r=SZReflowWindow(original,oldZone,oldZone);assert(SZRectNear(r,original,0));
  return 0;
 }

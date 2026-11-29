@@ -5,6 +5,9 @@ typedef struct { double x,y,w,h; } SZRect;
 bool SZValid(SZRect r);
 SZRect SZClamp(SZRect window,SZRect zone);
 SZRect SZConstrainInteraction(SZRect previous,SZRect window,SZRect zone);
+// Reflow a window when its assigned zone changes, preserving edge anchors and free sizes.
+SZRect SZReflowWindow(SZRect window,SZRect oldZone,SZRect newZone);
+bool SZRectNear(SZRect a,SZRect b,double tolerance);
 bool SZPointInZone(SZRect zone,double x,double y);
 bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy);
 bool SZContains(SZRect zone,SZRect window,double tolerance);
