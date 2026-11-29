@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <unistd.h>
+#import <math.h>
 #import "../Layout/SZLayout.h"
 #import "../Overlay/SZOverlay.h"
 #import "../Window/SZWindowManager.h"
@@ -130,6 +131,13 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic,strong) id mouseUpMonitor,localMouseUpMonitor;
 @property(nonatomic) BOOL autoSnap,autoReassign,maximizeOnPlacement,trackingDrag,samplePending,zoomClick;
 @property(nonatomic) BOOL directDivider;
+@property(nonatomic,assign) CFMachPortRef zoomTap;
+@property(nonatomic,assign) CFRunLoopSourceRef zoomTapSource;
+@property(nonatomic) BOOL suppressZoomUp;
+@property(nonatomic,strong) id preparedZoom,pressedZoom;
+@property(nonatomic) NSUInteger zoomPrepareToken;
+@property(nonatomic) pid_t preparedZoomPID;
+@property(nonatomic) NSPoint preparedZoomPoint;
 @property(nonatomic,copy) NSDictionary *directHandle;
 @property(nonatomic) NSPoint directStart;
 @property(nonatomic) NSUInteger dragToken;
@@ -148,14 +156,20 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)cancelLayoutEditing;
 - (void)handleMouse:(NSEvent *)event;
 - (void)cancelTracking;
+- (void)installZoomTap;
+- (void)removeZoomTap;
+- (CGEventRef)handleZoomTap:(CGEventType)type event:(CGEventRef)event;
 - (BOOL)handleDivider:(NSString *)display divider:(NSString *)divider phase:(NSInteger)phase point:(NSPoint)point;
 @end
+static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEventRef event,void *context){
+ SZApp *app=(__bridge SZApp *)context;return [app handleZoomTap:type event:event];
+}
 @implementation SZApp
 - (CGFloat)primaryTop{return NSMaxY(NSScreen.screens.firstObject.frame);}
 - (void)applicationDidFinishLaunching:(NSNotification *)n{
  self.store=[SZLayoutStore new];self.overlay=[SZOverlay new];self.manager=[SZWindowManager new];self.status=self.store.warning;
  __weak SZApp *weak=self;self.manager.report=^(NSString *s){weak.status=s;weak.item.button.toolTip=s;};
- self.autoSnap=![NSUserDefaults.standardUserDefaults boolForKey:@"disableAutoSnap"];
+ self.autoSnap=![NSUserDefaults.standardUserDefaults boolForKey:@"disableAutoSnap"];[self.manager setAutoSnapEnabled:self.autoSnap];
  self.autoReassign=![NSUserDefaults.standardUserDefaults boolForKey:@"disableAutoReassign"];[self.manager setAutoReassign:self.autoReassign];
  self.maximizeOnPlacement=![NSUserDefaults.standardUserDefaults boolForKey:@"disableMaximizeOnPlacement"];[self.manager setMaximizeOnPlacement:self.maximizeOnPlacement];
  self.overlay.dividerGesture=^BOOL(NSString *display,NSString *divider,NSInteger phase,NSPoint point){return [weak handleDivider:display divider:divider phase:phase point:point];};
@@ -183,16 +197,72 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  __weak SZApp *weak=self;
  self.mouseUpMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *event){[weak handleMouse:event];}];
 }
+- (void)removeZoomTap{
+ self.zoomPrepareToken++;self.preparedZoom=nil;self.pressedZoom=nil;self.suppressZoomUp=NO;
+ if(self.zoomTapSource){CFRunLoopRemoveSource(CFRunLoopGetMain(),self.zoomTapSource,kCFRunLoopCommonModes);CFRelease(self.zoomTapSource);self.zoomTapSource=NULL;}
+ if(self.zoomTap){CGEventTapEnable(self.zoomTap,false);CFMachPortInvalidate(self.zoomTap);CFRelease(self.zoomTap);self.zoomTap=NULL;}
+}
+- (void)installZoomTap{
+ if(self.zoomTap||!self.permissionGranted)return;
+ CGEventMask mask=CGEventMaskBit(kCGEventLeftMouseDown)|CGEventMaskBit(kCGEventLeftMouseUp)|CGEventMaskBit(kCGEventLeftMouseDragged);
+ CFMachPortRef tap=CGEventTapCreate(kCGSessionEventTap,kCGHeadInsertEventTap,kCGEventTapOptionDefault,mask,SZZoomTapCallback,(__bridge void *)self);
+ if(!tap)return;
+ CFRunLoopSourceRef source=CFMachPortCreateRunLoopSource(kCFAllocatorDefault,tap,0);
+ if(!source){CFRelease(tap);return;}
+ self.zoomTap=tap;self.zoomTapSource=source;
+ CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CGEventTapEnable(tap,true);
+}
+- (CGEventRef)handleZoomTap:(CGEventType)type event:(CGEventRef)event{
+ if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){
+  self.suppressZoomUp=NO;self.pressedZoom=nil;self.preparedZoom=nil;self.zoomPrepareToken++;
+  if(self.zoomTap&&self.permissionGranted)CGEventTapEnable(self.zoomTap,true);return event;
+ }
+ if(self.suppressZoomUp){
+  if(type==kCGEventLeftMouseDragged)return NULL;
+  if(type==kCGEventLeftMouseUp){
+   id candidate=self.pressedZoom;self.pressedZoom=nil;self.suppressZoomUp=NO;
+   if(candidate&&!self.paused&&!self.sleeping&&!self.layoutEditing)[self.manager performZoneZoom:candidate];
+   return NULL;
+  }
+ }
+ if(type==kCGEventLeftMouseDragged){self.zoomPrepareToken++;self.preparedZoom=nil;return event;}
+ if(type!=kCGEventLeftMouseDown)return event;
+ if(!self.permissionGranted||self.paused||self.sleeping||self.layoutEditing||!self.zones.count)return event;
+ NSString *action=[NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+ if(action.length&&([action caseInsensitiveCompare:@"Minimize"]==NSOrderedSame||[action caseInsensitiveCompare:@"None"]==NSOrderedSame))return event;
+ // Respect modified clicks (including Option) and leave controls/document text alone.
+ CGEventFlags flags=CGEventGetFlags(event);
+ if(flags&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift))return event;
+ pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+ if(pid<=0||pid==getpid())return event;
+ CGPoint p=CGEventGetLocation(event);NSPoint point=NSMakePoint(p.x,p.y);
+ int64_t clicks=CGEventGetIntegerValueField(event,kCGMouseEventClickState);
+ if(clicks==1){
+  self.preparedZoom=nil;self.preparedZoomPID=pid;self.preparedZoomPoint=point;
+  NSUInteger token=++self.zoomPrepareToken;__weak SZApp *weak=self;
+  [self.manager prepareZoneZoomAt:point pid:pid completion:^(id candidate){SZApp *app=weak;if(app&&app.zoomPrepareToken==token)app.preparedZoom=candidate;}];
+  return event;
+ }
+ if(clicks!=2)return event;
+ id candidate=nil;
+ if(self.preparedZoomPID==pid&&hypot(point.x-self.preparedZoomPoint.x,point.y-self.preparedZoomPoint.y)<=5)candidate=self.preparedZoom;
+ self.preparedZoom=nil;self.zoomPrepareToken++;
+ if(!candidate)candidate=[self.manager zoneZoomCandidateAt:point pid:pid];
+ if(!candidate)return event;
+ // Consume the complete second click pair before AppKit receives it.
+ self.pressedZoom=candidate;self.suppressZoomUp=YES;[self cancelTracking];
+ return NULL;
+}
 - (void)updatePermission{
  BOOL granted=AXIsProcessTrusted();
  BOOL changed=!self.permissionKnown||self.permissionGranted!=granted;
  self.permissionKnown=YES;self.permissionGranted=granted;
  if(changed){
-  [self cancelTracking];[self installGlobalMouseMonitor];[self.manager permissionChanged];
+  [self cancelTracking];[self installGlobalMouseMonitor];if(granted)[self installZoomTap];else[self removeZoomTap];[self.manager permissionChanged];
   if(granted){self.status=@"辅助功能已授权，窗口管理可用";[self.manager checkPID:self.lastPID];}
   else{self.status=@"辅助功能未授权";if(self.layoutEditing)[self cancelLayoutEditing];}
   self.item.button.toolTip=self.status;
- }else if(granted&&!self.mouseUpMonitor)[self installGlobalMouseMonitor];
+ }else if(granted){if(!self.mouseUpMonitor)[self installGlobalMouseMonitor];if(!self.zoomTap)[self installZoomTap];}
  if(granted&&self.permissionTimer){[self.permissionTimer invalidate];self.permissionTimer=nil;}
 }
 - (void)permissionTick:(NSTimer *)timer{
@@ -220,7 +290,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   if(self.layoutEditing||self.paused||self.sleeping||!self.zones.count||!self.permissionGranted||!AXIsProcessTrusted())return;
   // Do not interpret the second click of a title-bar Zoom as a drag.
   if(event.clickCount>=2){self.zoomClick=YES;return;}
-  if(!self.autoSnap)return;
+  // Even when auto-bind is disabled, track cross-display escape of existing bindings.
   self.trackingDrag=YES;self.lastDragSample=0;
   [self.manager beginDragAt:[self quartzPoint:event] fallbackPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier token:self.dragToken];return;
  }
@@ -251,7 +321,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)suspend:(NSNotification *)n{[self cancelLayoutEditing];self.sleeping=YES;[self cancelTracking];[self.overlay clear];[self.manager setPaused:YES];}
 - (void)resume:(NSNotification *)n{self.sleeping=NO;[self updatePermission];[self reload];[self.manager setPaused:self.paused];}
 - (void)screenChanged:(NSNotification *)n{[self cancelLayoutEditing];[self reload];}
-- (void)reload{[self cancelTracking];[self.overlay clear];NSMutableDictionary *all=[NSMutableDictionary dictionary];for(NSScreen *s in NSScreen.screens){NSString *key=SZDisplayKey(s);NSDictionary *root=[self.store rootForKey:key];if(!root)continue;NSDictionary *zones=SZZones(root,s.visibleFrame,s.backingScaleFactor);if(!zones){self.status=@"显示器尺寸不足，已暂停该布局";continue;}for(NSString *zone in zones)all[[NSString stringWithFormat:@"%@/%@",key,zone]]=zones[zone];if(!self.hidden&&!self.sleeping)[self.overlay showDividersForScreen:s root:root key:key interactive:!self.paused];}self.zones=all;[self.manager refreshZones:all primaryTop:self.primaryTop];}
+- (void)reload{[self cancelTracking];[self.overlay clear];NSMutableDictionary *all=[NSMutableDictionary dictionary],*screens=[NSMutableDictionary dictionary];for(NSScreen *s in NSScreen.screens){NSString *key=SZDisplayKey(s);screens[key]=[NSValue valueWithRect:s.frame];NSDictionary *root=[self.store rootForKey:key];if(!root)continue;NSDictionary *zones=SZZones(root,s.visibleFrame,s.backingScaleFactor);if(!zones){self.status=@"显示器尺寸不足，已暂停该布局";continue;}for(NSString *zone in zones)all[[NSString stringWithFormat:@"%@/%@",key,zone]]=zones[zone];if(!self.hidden&&!self.sleeping)[self.overlay showDividersForScreen:s root:root key:key interactive:!self.paused];}self.zones=all;[self.manager refreshZones:all screens:screens primaryTop:self.primaryTop];}
 - (NSMenuItem *)add:(NSMenu *)m title:(NSString *)title action:(SEL)action object:(id)obj{NSMenuItem *i=[[NSMenuItem alloc]initWithTitle:title action:action keyEquivalent:@""];i.target=self;i.representedObject=obj;[m addItem:i];return i;}
 - (void)menuNeedsUpdate:(NSMenu *)menu{[self updatePermission];[menu removeAllItems];menu.autoenablesItems=NO;
  NSMenuItem *permission=[self add:menu title:self.permissionGranted?@"辅助功能：已授权":@"辅助功能：未授权" action:nil object:nil];permission.enabled=NO;
@@ -280,6 +350,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  NSMenuItem *autoItem=[self add:menu title:@"拖入分区自动绑定" action:@selector(toggleAutoSnap:) object:nil];autoItem.state=self.autoSnap?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *reassign=[self add:menu title:@"拖入其他分区自动换区" action:@selector(toggleAutoReassign:) object:nil];reassign.state=self.autoReassign?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;
+ if(self.permissionGranted){BOOL active=self.zoomTap&&CGEventTapIsEnabled(self.zoomTap);NSMenuItem *zoomStatus=[self add:menu title:active?@"分区双击控制：已启用":@"分区双击拦截不可用（仅事后约束）" action:nil object:nil];zoomStatus.enabled=NO;}
  if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
  [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil];
@@ -293,7 +364,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 }
 - (void)recheckPermission:(id)sender{
  [self updatePermission];
- if(self.permissionGranted){[self installGlobalMouseMonitor];self.status=@"辅助功能已授权";[self.manager checkPID:self.lastPID];}
+ if(self.permissionGranted){[self installGlobalMouseMonitor];[self removeZoomTap];[self installZoomTap];self.status=@"辅助功能已授权";[self.manager checkPID:self.lastPID];}
  else{self.status=@"系统尚未授予当前 ScreenZone 实例权限";[self watchPermission];}
  self.item.button.toolTip=self.status;
 }
@@ -413,7 +484,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)assign:(NSMenuItem *)i{NSValue *v=self.zones[i.representedObject];if(v)[self.manager bindPID:self.lastPID zone:i.representedObject frame:v.rectValue primaryTop:self.primaryTop];}
 - (void)maximize:(id)sender{[self.manager maximizePID:self.lastPID];}
 - (void)unbind:(id)sender{[self.manager unbindPID:self.lastPID];}
-- (void)toggleAutoSnap:(id)sender{self.autoSnap=!self.autoSnap;[NSUserDefaults.standardUserDefaults setBool:!self.autoSnap forKey:@"disableAutoSnap"];[self cancelTracking];}
+- (void)toggleAutoSnap:(id)sender{self.autoSnap=!self.autoSnap;[NSUserDefaults.standardUserDefaults setBool:!self.autoSnap forKey:@"disableAutoSnap"];[self.manager setAutoSnapEnabled:self.autoSnap];[self cancelTracking];}
 - (void)toggleMaximizeOnPlacement:(id)sender{
  self.maximizeOnPlacement=!self.maximizeOnPlacement;
  [NSUserDefaults.standardUserDefaults setBool:!self.maximizeOnPlacement forKey:@"disableMaximizeOnPlacement"];
@@ -424,6 +495,6 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)toggleLines:(id)sender{self.hidden=!self.hidden;[NSUserDefaults.standardUserDefaults setBool:self.hidden forKey:@"hideLines"];[self reload];}
 - (void)refresh:(id)sender{[self reload];[self.manager checkPID:self.lastPID];}
 - (void)quit:(id)sender{[NSApp terminate:nil];}
-- (void)applicationWillTerminate:(NSNotification *)n{[self.permissionTimer invalidate];self.permissionTimer=nil;[self cancelLayoutEditing];[self cancelTracking];if(self.mouseUpMonitor)[NSEvent removeMonitor:self.mouseUpMonitor];if(self.localMouseUpMonitor)[NSEvent removeMonitor:self.localMouseUpMonitor];[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)applicationWillTerminate:(NSNotification *)n{[self removeZoomTap];[self.permissionTimer invalidate];self.permissionTimer=nil;[self cancelLayoutEditing];[self cancelTracking];if(self.mouseUpMonitor)[NSEvent removeMonitor:self.mouseUpMonitor];if(self.localMouseUpMonitor)[NSEvent removeMonitor:self.localMouseUpMonitor];[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end
 int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;__attribute__((objc_precise_lifetime)) SZApp *delegate=[SZApp new];app.delegate=delegate;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];[app run];}return 0;}

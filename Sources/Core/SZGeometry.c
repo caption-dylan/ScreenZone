@@ -10,6 +10,11 @@ SZRect SZPlacementForZone(SZRect w,SZRect z,bool maximize){
  if(!SZValid(w)||!SZValid(z))return (SZRect){0};
  return maximize?z:SZClamp(w,z);
 }
+SZRect SZToggleZoneZoom(SZRect w,SZRect z,SZRect restore,bool hasRestore){
+ if(!SZValid(w)||!SZValid(z))return (SZRect){0};
+ if(SZRectNear(w,z,2)&&hasRestore&&SZValid(restore))return SZClamp(restore,z);
+ return z;
+}
 static void constrainAxis(double prevOrigin,double prevSize,double origin,double size,double min,double extent,double *outOrigin,double *outSize){
  double end=origin+size,prevEnd=prevOrigin+prevSize,max=min+extent;
  if(fabs(size-prevSize)<=1.5)return;
@@ -43,6 +48,28 @@ SZRect SZReflowWindow(SZRect w,SZRect oldZone,SZRect newZone){
  reflowAxis(w.x,w.w,oldZone.x,oldZone.w,newZone.x,newZone.w,&r.x,&r.w);
  reflowAxis(w.y,w.h,oldZone.y,oldZone.h,newZone.y,newZone.h,&r.y,&r.h);
  return SZClamp(r,newZone);
+}
+double SZIntersectionArea(SZRect a,SZRect b){
+ if(!SZValid(a)||!SZValid(b))return 0;
+ double width=fmax(0,fmin(a.x+a.w,b.x+b.w)-fmax(a.x,b.x));
+ double height=fmax(0,fmin(a.y+a.h,b.y+b.h)-fmax(a.y,b.y));
+ return width*height;
+}
+bool SZIsCrossDisplayMove(SZRect start,SZRect current,SZRect source,SZRect destination,double sx,double sy,double ex,double ey){
+ if(!SZValid(start)||!SZValid(current)||!SZValid(source)||!SZValid(destination)||!SZPointInZone(source,sx,sy)||!SZPointInZone(destination,ex,ey)||SZPointInZone(source,ex,ey))return false;
+ // Pointer must remain near the actual window, and a meaningful portion of
+ // that window must have arrived on the destination display.
+ SZRect padded={current.x-32,current.y-32,current.w+64,current.h+64};
+ if(!SZPointInZone(padded,ex,ey))return false;
+ double dx=ex-sx,dy=ey-sy,mx=current.x-start.x,my=current.y-start.y;
+ double distance=hypot(dx,dy);
+ if(distance<8||hypot(mx,my)<6)return false;
+ // Titlebar anchor can shift when the OS resizes a window on the other screen.
+ // Require directional movement, not a constant frame size or exact delta.
+ if(mx*dx+my*dy<distance*4)return false;
+ double oldArea=SZIntersectionArea(start,destination),newArea=SZIntersectionArea(current,destination);
+ double minArea=fmin(current.w*current.h,destination.w*destination.h);
+ return minArea>0&&newArea>=minArea*.15&&newArea>oldArea+64;
 }
 double SZOverlapFraction(SZRect w,SZRect z){
  if(!SZValid(w)||!SZValid(z))return 0;

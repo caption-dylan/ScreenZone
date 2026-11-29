@@ -73,5 +73,21 @@ int main(void){
  assert(SZRectNear(SZClamp(nativeZoom,zoomZone),zoomZone,0));
  assert(SZRectNear(SZClamp((SZRect){502,40,500,250},zoomZone),(SZRect){502,40,500,250},0));
  assert(SZRectNear(SZClamp((SZRect){-1600,-800,1600,800},(SZRect){-800,-800,800,800}),(SZRect){-800,-800,800,800},0));
+ // Intercepted titlebar double-click toggles zone fill and bounded restore.
+ SZRect normal={550,80,260,220};
+ assert(SZRectNear(SZToggleZoneZoom(normal,zoomZone,(SZRect){0},false),zoomZone,0));
+ assert(SZRectNear(SZToggleZoneZoom(zoomZone,zoomZone,normal,true),normal,0));
+ assert(SZRectNear(SZToggleZoneZoom(zoomZone,zoomZone,(SZRect){-100,0,2000,200},true),(SZRect){502,24,500,200},0));
+ assert(SZRectNear(SZToggleZoneZoom(zoomZone,zoomZone,(SZRect){0},false),zoomZone,0));
+ // A cross-display move may resize the window on different work areas.
+ SZRect screenA={0,0,1440,900},screenB={1440,0,1920,1080};
+ SZRect crossStart={900,80,500,400},crossEnd={1500,60,700,500};
+ assert(SZIsCrossDisplayMove(crossStart,crossEnd,screenA,screenB,1050,95,1650,85));
+ assert(!SZIsCrossDisplayMove(crossStart,crossStart,screenA,screenB,1050,95,1650,85));
+ assert(!SZIsCrossDisplayMove(crossStart,(SZRect){900,80,1000,400},screenA,screenB,1050,95,1650,85));
+ assert(!SZIsCrossDisplayMove(crossStart,crossEnd,screenA,screenB,1050,95,1300,85));
+ SZRect upper={-800,-1080,1920,1080};
+ assert(SZIsCrossDisplayMove((SZRect){100,20,600,400},(SZRect){-300,-900,500,350},screenA,upper,250,35,-150,-880));
+ assert(SZIntersectionArea((SZRect){1300,0,300,100},screenB)==16000);
  return 0;
 }
