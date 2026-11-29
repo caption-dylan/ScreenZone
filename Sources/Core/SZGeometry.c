@@ -10,6 +10,11 @@ SZRect SZPlacementForZone(SZRect w,SZRect z,bool maximize){
  if(!SZValid(w)||!SZValid(z))return (SZRect){0};
  return maximize?z:SZClamp(w,z);
 }
+SZRect SZToggleZoneZoom(SZRect w,SZRect z,SZRect restore,bool hasRestore){
+ if(!SZValid(w)||!SZValid(z))return (SZRect){0};
+ if(SZRectNear(w,z,2)&&hasRestore&&SZValid(restore))return SZClamp(restore,z);
+ return z;
+}
 static void constrainAxis(double prevOrigin,double prevSize,double origin,double size,double min,double extent,double *outOrigin,double *outSize){
  double end=origin+size,prevEnd=prevOrigin+prevSize,max=min+extent;
  if(fabs(size-prevSize)<=1.5)return;

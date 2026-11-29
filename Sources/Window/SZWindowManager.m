@@ -28,7 +28,8 @@ static BOOL ordinary(AXUIElementRef e){CFTypeRef role=attr(e,kAXRoleAttribute),s
 @property(nonatomic,copy) NSString *zone;
 @property(nonatomic) SZRect target,lastFrame,liveOriginal,liveZone,pendingLayoutFrame;
 @property(nonatomic) BOOL liveCaptured,liveChanged,liveFailed,liveDeferred,liveAvailable,liveUnsupported,layoutPending;
-@property(nonatomic) BOOL available,scheduled,unsupported,pendingInteraction;
+@property(nonatomic) BOOL available,scheduled,unsupported,pendingInteraction,hasZoomRestore;
+@property(nonatomic) SZRect zoomRestore;
 @property(nonatomic) NSUInteger deferredChecks,retryCount;
 @property(nonatomic) NSUInteger generation;
 @end
@@ -76,6 +77,40 @@ static AXUIElementRef windowAtPoint(NSPoint point,pid_t fallbackPID){
  AXUIElementRef candidate=focused(fallbackPID);SZRect r;
  if(candidate&&frame(candidate,&r)&&point.x>=r.x&&point.x<r.x+r.w&&point.y>=r.y&&point.y<r.y+fmin(60,r.h))return candidate;
  if(candidate)CFRelease(candidate);return NULL;
+}
+// Only explicit window/titlebar background hits are eligible. In particular,
+// buttons, tabs, editable fields and document content never get intercepted.
+static AXUIElementRef titlebarWindowAt(NSPoint point,pid_t pid){
+ if(pid<=0||pid==getpid())return NULL;
+ AXUIElementRef system=AXUIElementCreateSystemWide(),hit=NULL;
+ AXUIElementSetMessagingTimeout(system,.06);
+ AXError err=AXUIElementCopyElementAtPosition(system,(float)point.x,(float)point.y,&hit);
+ CFRelease(system);
+ if(err!=kAXErrorSuccess||!hit){if(hit)CFRelease(hit);return NULL;}
+ AXUIElementSetMessagingTimeout(hit,.06);
+ pid_t owner=0;
+ if(AXUIElementGetPid(hit,&owner)!=kAXErrorSuccess||owner!=pid){CFRelease(hit);return NULL;}
+ CFTypeRef role=attr(hit,kAXRoleAttribute);
+ BOOL window=role&&CFEqual(role,kAXWindowRole);
+ BOOL title=role&&CFEqual(role,CFSTR("AXTitleBar"));
+ BOOL toolbar=role&&CFEqual(role,kAXToolbarRole);
+ if(role)CFRelease(role);
+ if(!window&&!title&&!toolbar){CFRelease(hit);return NULL;}
+ AXUIElementRef candidate=NULL;
+ if(window)candidate=(AXUIElementRef)CFRetain(hit);
+ else{
+  CFTypeRef value=attr(hit,kAXWindowAttribute);
+  if(value&&CFGetTypeID(value)==AXUIElementGetTypeID())candidate=(AXUIElementRef)value;
+  else if(value)CFRelease(value);
+ }
+ CFRelease(hit);
+ if(!candidate)return NULL;
+ AXUIElementSetMessagingTimeout(candidate,.06);
+ SZRect r;
+ BOOL good=frame(candidate,&r)&&SZPointInZone(r,point.x,point.y)
+  &&point.x-r.x>=76&&point.y-r.y<=(title?52:toolbar?36:30);
+ if(!good){CFRelease(candidate);return NULL;}
+ return candidate;
 }
 @interface SZPIDObserver:NSObject
 @property(nonatomic,assign) AXObserverRef observer;
@@ -125,6 +160,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic) CGFloat primaryTop;
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target;
 - (void)completePendingInteraction;
+- (id)findZoneZoomAt:(NSPoint)point pid:(pid_t)pid;
 - (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point option:(BOOL)option;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
 - (void)enforce:(SZBinding *)b maximize:(BOOL)max;
@@ -212,6 +248,56 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     if(final&&self.zoomBinding==b){self.zoomBinding=nil;}
    });
   }
+ });
+}
+- (id)findZoneZoomAt:(NSPoint)point pid:(pid_t)pid{
+ if(self.managementPaused||self.liveActive||!AXIsProcessTrusted()||!self.bindings.count)return nil;
+ // Skip even AX hit testing unless the active app actually has a binding.
+ BOOL known=NO;for(SZBinding *b in self.bindings)if(b.pid==pid&&b.available){known=YES;break;}
+ if(!known)return nil;
+ NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+ if(!app.active||app.hidden||app.terminated)return nil;
+ AXUIElementRef hit=titlebarWindowAt(point,pid);if(!hit)return nil;
+ SZBinding *b=[self binding:hit];CFRelease(hit);
+ if(!b||!b.available||flag(b.element,CFSTR("AXFullScreen"))||flag(b.element,kAXMinimizedAttribute))return nil;
+ AXUIElementRef current=focused(pid);BOOL same=current&&CFEqual(current,b.element);if(current)CFRelease(current);
+ return same?b:nil;
+}
+- (void)prepareZoneZoomAt:(NSPoint)point pid:(pid_t)pid completion:(void(^)(id))completion{
+ dispatch_async(self.queue,^{id candidate=[self findZoneZoomAt:point pid:pid];dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(candidate);});});
+}
+- (id)zoneZoomCandidateAt:(NSPoint)point pid:(pid_t)pid{
+ // Fail open if AX is busy. The tap never waits indefinitely and the queued
+ // lookup has no side effects if its result arrives too late.
+ dispatch_semaphore_t done=dispatch_semaphore_create(0);__block id candidate=nil;
+ dispatch_async(self.queue,^{candidate=[self findZoneZoomAt:point pid:pid];dispatch_semaphore_signal(done);});
+ if(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,35*NSEC_PER_MSEC))!=0)return nil;
+ return candidate;
+}
+- (void)performZoneZoom:(id)candidate{
+ dispatch_async(self.queue,^{
+  if(self.managementPaused||self.liveActive||![self authorized]||![candidate isKindOfClass:SZBinding.class])return;
+  SZBinding *b=candidate;
+  if(![self.bindings containsObject:b]||!b.available)return;
+  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:b.pid];
+  if(!app.active||app.hidden||app.terminated||flag(b.element,CFSTR("AXFullScreen"))||flag(b.element,kAXMinimizedAttribute))return;
+  AXUIElementRef current=focused(b.pid);BOOL same=current&&CFEqual(current,b.element);if(current)CFRelease(current);if(!same)return;
+  self.drag=nil;self.zoomEpoch++;self.zoomBinding=nil;
+  b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.unsupported=NO;b.retryCount=0;b.layoutPending=NO;
+  SZRect actual,result;
+  if(!frame(b.element,&actual)){[self message:@"无法读取双击窗口尺寸"];return;}
+  BOOL filled=SZRectNear(actual,b.target,2);
+  SZRect desired=SZToggleZoneZoom(actual,b.target,b.zoomRestore,b.hasZoomRestore);
+  if(!filled){b.zoomRestore=SZClamp(actual,b.target);b.hasZoomRestore=YES;}
+  if(SZRectNear(actual,desired,1)|| (apply(b.element,actual,desired)&&frame(b.element,&result)&&SZContains(b.target,result,1))){
+   b.lastFrame=SZRectNear(actual,desired,1)?actual:result;
+   [self message:filled&&b.hasZoomRestore?@"已在分区内还原窗口":@"已在分区内最大化窗口"];
+  }else{
+   [self message:@"应用拒绝分区放大，正在重新约束窗口"];
+   [self schedule:b delay:80];
+  }
+  // Verify asynchronously in case an application applies its own delayed resize.
+  [self verifyNativeZoomPID:b.pid];
  });
 }
 - (void)setAutoReassign:(BOOL)enabled{dispatch_async(self.queue,^{self.automaticReassignment=enabled;});}
@@ -314,7 +400,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  // binding's constraint rectangle so future free resizing and reflow still work.
  SZRect desired=SZPlacementForZone(original,target,self.maximizeNewPlacement);
  SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=(AXUIElementRef)CFRetain(e);b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
- if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.layoutPending=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
+ if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.layoutPending=NO;previous.hasZoomRestore=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
  if(!apply(e,original,desired)||!frame(e,&actual)||!SZContains(target,actual,1)){SZRect now;if(frame(e,&now))apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:@"换区失败，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
  [self.bindings addObject:b];
  if(![self observe:b]){[self remove:b];[self message:@"窗口缺少必要的 AX 通知，未绑定"];return;}

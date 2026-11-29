@@ -6,6 +6,7 @@ bool SZValid(SZRect r);
 SZRect SZClamp(SZRect window,SZRect zone);
 // Binding geometry is independent of the assigned zone's constraint rectangle.
 SZRect SZPlacementForZone(SZRect window,SZRect zone,bool maximize);
+SZRect SZToggleZoneZoom(SZRect window,SZRect zone,SZRect restore,bool hasRestore);
 SZRect SZConstrainInteraction(SZRect previous,SZRect window,SZRect zone);
 // Reflow a window when its assigned zone changes, preserving edge anchors and free sizes.
 SZRect SZReflowWindow(SZRect window,SZRect oldZone,SZRect newZone);

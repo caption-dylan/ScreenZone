@@ -17,6 +17,10 @@
 // Native title-bar Zoom may animate after the final AX notification.
 - (void)verifyNativeZoomPID:(pid_t)pid;
 - (void)cancelZoomVerification;
+// Opaque, identity-checked candidate; AX work runs on the manager queue.
+- (void)prepareZoneZoomAt:(NSPoint)point pid:(pid_t)pid completion:(void(^)(id candidate))completion;
+- (id)zoneZoomCandidateAt:(NSPoint)point pid:(pid_t)pid;
+- (void)performZoneZoom:(id)candidate;
 // Points use global AX/Quartz coordinates (primary display top-left).
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token;
 - (void)sampleDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *zone))completion;

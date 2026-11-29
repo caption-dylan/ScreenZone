@@ -73,5 +73,11 @@ int main(void){
  assert(SZRectNear(SZClamp(nativeZoom,zoomZone),zoomZone,0));
  assert(SZRectNear(SZClamp((SZRect){502,40,500,250},zoomZone),(SZRect){502,40,500,250},0));
  assert(SZRectNear(SZClamp((SZRect){-1600,-800,1600,800},(SZRect){-800,-800,800,800}),(SZRect){-800,-800,800,800},0));
+ // Intercepted titlebar double-click toggles zone fill and bounded restore.
+ SZRect normal={550,80,260,220};
+ assert(SZRectNear(SZToggleZoneZoom(normal,zoomZone,(SZRect){0},false),zoomZone,0));
+ assert(SZRectNear(SZToggleZoneZoom(zoomZone,zoomZone,normal,true),normal,0));
+ assert(SZRectNear(SZToggleZoneZoom(zoomZone,zoomZone,(SZRect){-100,0,2000,200},true),(SZRect){502,24,500,200},0));
+ assert(SZRectNear(SZToggleZoneZoom(zoomZone,zoomZone,(SZRect){0},false),zoomZone,0));
  return 0;
 }
