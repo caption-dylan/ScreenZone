@@ -1,6 +1,20 @@
 #import "SZOverlay.h"
 #import <math.h>
 #import "../Layout/SZLayout.h"
+// A desktop overlay must never become a screen-sized interactive window.
+static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
+ if(!isfinite(r.origin.x)||!isfinite(r.origin.y)||!isfinite(r.size.width)||!isfinite(r.size.height))return NO;
+ if(NSWidth(r)<=0||NSHeight(r)<=0||NSIsEmptyRect(visible))return NO;
+ CGFloat thickness=horizontal?NSHeight(r):NSWidth(r);
+ return thickness<=10&&NSContainsRect(NSInsetRect(visible,-.5,-.5),r);
+}
+@interface SZDividerPanel:NSPanel
+@end
+@implementation SZDividerPanel
+- (BOOL)canBecomeKeyWindow{return NO;}
+- (BOOL)canBecomeMainWindow{return NO;}
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen{return frame;}
+@end
 @interface SZDividerView:NSView
 @property(nonatomic,copy) NSString *displayKey,*dividerID;
 @property(nonatomic) BOOL horizontal,hovered,dragging,interactive;
@@ -67,23 +81,29 @@
  // while the split and its descendant dividers move.
  for(NSDictionary *entry in SZDividers(root,screen.visibleFrame,screen.backingScaleFactor)){
   NSString *identifier=entry[@"id"],*panelKey=[prefix stringByAppendingString:identifier];
-  [keep addObject:panelKey];NSRect frame=[entry[@"rect"] rectValue];
+  NSRect frame=[entry[@"rect"] rectValue];BOOL horizontal=[entry[@"horizontal"] boolValue];
+  if(!SZSafeDividerFrame(frame,screen.visibleFrame,horizontal))continue;
+  [keep addObject:panelKey];
   NSPanel *p=self.panels[panelKey];SZDividerView *v=(SZDividerView *)p.contentView;
   BOOL created=p==nil;
   if(created){
-   p=[[NSPanel alloc]initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-   p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel;
+   p=[[SZDividerPanel alloc]initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+   p.ignoresMouseEvents=YES;p.minSize=NSMakeSize(1,1);p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel;
    p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
    v=[[SZDividerView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(frame),NSHeight(frame))];v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
    v.displayKey=key;v.dividerID=identifier;p.contentView=v;self.panels[panelKey]=p;
   }
-  v.horizontal=[entry[@"horizontal"] boolValue];v.interactive=interactive;v.scale=screen.backingScaleFactor;v.gesture=self.dividerGesture;
-  if(!interactive)v.hovered=NO;p.ignoresMouseEvents=!interactive;
+  v.horizontal=horizontal;v.interactive=interactive;v.scale=screen.backingScaleFactor;v.gesture=self.dividerGesture;
+  if(!interactive){v.hovered=NO;p.ignoresMouseEvents=YES;}
   if(!NSEqualRects(p.frame,frame))[p setFrame:frame display:YES];
+  if(!SZSafeDividerFrame(p.frame,screen.visibleFrame,horizontal)){
+   p.ignoresMouseEvents=YES;v.interactive=NO;[p orderOut:nil];[self.panels removeObjectForKey:panelKey];continue;
+  }
+  p.ignoresMouseEvents=!interactive;
   if(created){[p invalidateCursorRectsForView:v];[p orderFrontRegardless];}
   v.needsDisplay=YES;
  }
- for(NSString *k in self.panels.allKeys)if([k hasPrefix:prefix]&&![keep containsObject:k]){[self.panels[k] orderOut:nil];[self.panels removeObjectForKey:k];}
+ for(NSString *k in self.panels.allKeys)if([k hasPrefix:prefix]&&![keep containsObject:k]){NSPanel *panel=self.panels[k];panel.ignoresMouseEvents=YES;[panel orderOut:nil];[self.panels removeObjectForKey:k];}
 }
 - (void)showPreview:(NSRect)rect{
  if(self.preview&&NSEqualRects(self.preview.frame,rect))return;
@@ -96,5 +116,5 @@
  [self.preview setFrame:rect display:YES];[self.preview orderFrontRegardless];
 }
 - (void)hidePreview{[self.preview orderOut:nil];self.preview=nil;}
-- (void)clear{[self hidePreview];for(NSPanel *p in self.panels.allValues)[p orderOut:nil];[self.panels removeAllObjects];}
+- (void)clear{[self hidePreview];for(NSPanel *p in self.panels.allValues){p.ignoresMouseEvents=YES;[p orderOut:nil];}[self.panels removeAllObjects];}
 @end

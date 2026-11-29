@@ -25,7 +25,6 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic,copy) void(^selectionChanged)(void);
 @property(nonatomic,copy) void(^layoutChanged)(NSDictionary *draft);
 @property(nonatomic,copy) void(^cancelEditing)(void);
-@property(nonatomic) BOOL desktopMode;
 - (void)splitHorizontal:(id)sender;
 - (void)splitVertical:(id)sender;
 - (void)merge:(id)sender;
@@ -36,7 +35,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (BOOL)acceptsFirstResponder{return YES;}
 - (void)cancelOperation:(id)sender{if(self.cancelEditing)self.cancelEditing();else [super cancelOperation:sender];}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{return YES;}
-- (CGFloat)previewScale{if(self.desktopMode)return 1;return MIN((NSWidth(self.bounds)-16)/MAX(1,NSWidth(self.screenFrame)),(NSHeight(self.bounds)-16)/MAX(1,NSHeight(self.screenFrame)));}
+- (CGFloat)previewScale{return MIN((NSWidth(self.bounds)-16)/MAX(1,NSWidth(self.screenFrame)),(NSHeight(self.bounds)-16)/MAX(1,NSHeight(self.screenFrame)));}
 - (NSRect)previewRect{CGFloat k=self.previewScale;CGFloat w=NSWidth(self.screenFrame)*k,h=NSHeight(self.screenFrame)*k;return NSMakeRect((NSWidth(self.bounds)-w)/2,(NSHeight(self.bounds)-h)/2,w,h);}
 - (NSRect)map:(SZRect)r{NSRect p=self.previewRect;CGFloat k=self.previewScale;return NSMakeRect(p.origin.x+(r.x-NSMinX(self.screenFrame))*k,p.origin.y+r.y*k,r.w*k,r.h*k);}
 - (void)walk:(NSDictionary *)node rect:(SZRect)r{
@@ -58,11 +57,10 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 }
 - (void)drawRect:(NSRect)dirty{
  [self rebuild];
- if(!self.desktopMode){[NSColor.windowBackgroundColor setFill];NSRectFill(self.bounds);[NSColor.separatorColor setStroke];[[NSBezierPath bezierPathWithRect:self.previewRect] stroke];}else{[[NSColor clearColor] setFill];NSRectFillUsingOperation(dirty,NSCompositingOperationCopy);}
+ [NSColor.windowBackgroundColor setFill];NSRectFill(self.bounds);[NSColor.separatorColor setStroke];[[NSBezierPath bezierPathWithRect:self.previewRect] stroke];
  NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.labelColor};
  NSUInteger index=1;
  for(NSDictionary *leaf in self.leaves){
-  if(self.desktopMode)break;
   NSRect p=[leaf[@"rect"] rectValue];BOOL selected=[leaf[@"id"] isEqual:self.selectedID];
   NSColor *fill=selected?[NSColor.controlAccentColor colorWithAlphaComponent:.18]:[NSColor.controlAccentColor colorWithAlphaComponent:.045];
   [fill setFill];NSRectFill(NSInsetRect(p,1,1));
@@ -72,9 +70,9 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  }
  for(NSDictionary *handle in self.handles){NSRect hit=[handle[@"hit"] rectValue];BOOL vertical=[handle[@"vertical"] boolValue];CGFloat c=[handle[@"coordinate"] doubleValue];
   NSRect line=vertical?NSMakeRect(NSMinX(hit),c-.75,NSWidth(hit),1.5):NSMakeRect(c-.75,NSMinY(hit),1.5,NSHeight(hit));
-  if(self.desktopMode){[[NSColor.controlAccentColor colorWithAlphaComponent:.75] setFill];}else [NSColor.separatorColor setFill];NSRectFill(line);
+  [NSColor.separatorColor setFill];NSRectFill(line);
   NSRect grip=vertical?NSMakeRect(NSMidX(hit)-12,c-3,24,6):NSMakeRect(c-3,NSMidY(hit)-12,6,24);
-  if(self.desktopMode)[NSColor.controlAccentColor setFill];else [[NSColor.secondaryLabelColor colorWithAlphaComponent:.7] setFill];[[NSBezierPath bezierPathWithRoundedRect:grip xRadius:3 yRadius:3] fill];
+  [[NSColor.secondaryLabelColor colorWithAlphaComponent:.7] setFill];[[NSBezierPath bezierPathWithRoundedRect:grip xRadius:3 yRadius:3] fill];
  }
 }
 - (void)resetCursorRects{[super resetCursorRects];[self rebuild];for(NSDictionary *h in self.handles){NSCursor *c=[h[@"vertical"] boolValue]?NSCursor.resizeUpDownCursor:NSCursor.resizeLeftRightCursor;[self addCursorRect:[h[@"hit"] rectValue] cursor:c];}}
@@ -112,13 +110,6 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)merge:(id)sender{[self performEdit:@"merge"];}
 @end
 
-@interface SZLivePanel:NSPanel
-@end
-@implementation SZLivePanel
-- (BOOL)canBecomeKeyWindow{return YES;}
-- (BOOL)canBecomeMainWindow{return NO;}
-@end
-
 @interface SZApp : NSObject<NSApplicationDelegate,NSMenuDelegate>
 @property(nonatomic,strong) NSStatusItem *item;
 @property(nonatomic,strong) SZLayoutStore *store;
@@ -131,13 +122,6 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic,strong) id mouseUpMonitor,localMouseUpMonitor;
 @property(nonatomic) BOOL autoSnap,autoReassign,maximizeOnPlacement,trackingDrag,samplePending,zoomClick;
 @property(nonatomic) BOOL directDivider;
-@property(nonatomic,assign) CFMachPortRef zoomTap;
-@property(nonatomic,assign) CFRunLoopSourceRef zoomTapSource;
-@property(nonatomic) BOOL suppressZoomUp;
-@property(nonatomic,strong) id preparedZoom,pressedZoom;
-@property(nonatomic) NSUInteger zoomPrepareToken;
-@property(nonatomic) pid_t preparedZoomPID;
-@property(nonatomic) NSPoint preparedZoomPoint;
 @property(nonatomic,copy) NSDictionary *directHandle;
 @property(nonatomic) NSPoint directStart;
 @property(nonatomic) NSUInteger dragToken;
@@ -145,7 +129,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic) BOOL permissionKnown,permissionGranted,layoutEditing;
 @property(nonatomic,strong) NSTimer *permissionTimer;
 @property(nonatomic) NSTimeInterval permissionDeadline;
-@property(nonatomic,strong) SZLivePanel *livePanel;
+@property(nonatomic,strong) NSTimer *dividerWatchdog;
+@property(nonatomic) NSTimeInterval dividerDeadline;
 @property(nonatomic,strong) SZLayoutCanvas *liveCanvas;
 @property(nonatomic,copy) NSString *liveKey;
 @property(nonatomic) NSUInteger layoutToken;
@@ -156,14 +141,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)cancelLayoutEditing;
 - (void)handleMouse:(NSEvent *)event;
 - (void)cancelTracking;
-- (void)installZoomTap;
-- (void)removeZoomTap;
-- (CGEventRef)handleZoomTap:(CGEventType)type event:(CGEventRef)event;
 - (BOOL)handleDivider:(NSString *)display divider:(NSString *)divider phase:(NSInteger)phase point:(NSPoint)point;
 @end
-static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEventRef event,void *context){
- SZApp *app=(__bridge SZApp *)context;return [app handleZoomTap:type event:event];
-}
 @implementation SZApp
 - (CGFloat)primaryTop{return NSMaxY(NSScreen.screens.firstObject.frame);}
 - (void)applicationDidFinishLaunching:(NSNotification *)n{
@@ -197,72 +176,16 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  __weak SZApp *weak=self;
  self.mouseUpMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *event){[weak handleMouse:event];}];
 }
-- (void)removeZoomTap{
- self.zoomPrepareToken++;self.preparedZoom=nil;self.pressedZoom=nil;self.suppressZoomUp=NO;
- if(self.zoomTapSource){CFRunLoopRemoveSource(CFRunLoopGetMain(),self.zoomTapSource,kCFRunLoopCommonModes);CFRelease(self.zoomTapSource);self.zoomTapSource=NULL;}
- if(self.zoomTap){CGEventTapEnable(self.zoomTap,false);CFMachPortInvalidate(self.zoomTap);CFRelease(self.zoomTap);self.zoomTap=NULL;}
-}
-- (void)installZoomTap{
- if(self.zoomTap||!self.permissionGranted)return;
- CGEventMask mask=CGEventMaskBit(kCGEventLeftMouseDown)|CGEventMaskBit(kCGEventLeftMouseUp)|CGEventMaskBit(kCGEventLeftMouseDragged);
- CFMachPortRef tap=CGEventTapCreate(kCGSessionEventTap,kCGHeadInsertEventTap,kCGEventTapOptionDefault,mask,SZZoomTapCallback,(__bridge void *)self);
- if(!tap)return;
- CFRunLoopSourceRef source=CFMachPortCreateRunLoopSource(kCFAllocatorDefault,tap,0);
- if(!source){CFRelease(tap);return;}
- self.zoomTap=tap;self.zoomTapSource=source;
- CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CGEventTapEnable(tap,true);
-}
-- (CGEventRef)handleZoomTap:(CGEventType)type event:(CGEventRef)event{
- if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){
-  self.suppressZoomUp=NO;self.pressedZoom=nil;self.preparedZoom=nil;self.zoomPrepareToken++;
-  if(self.zoomTap&&self.permissionGranted)CGEventTapEnable(self.zoomTap,true);return event;
- }
- if(self.suppressZoomUp){
-  if(type==kCGEventLeftMouseDragged)return NULL;
-  if(type==kCGEventLeftMouseUp){
-   id candidate=self.pressedZoom;self.pressedZoom=nil;self.suppressZoomUp=NO;
-   if(candidate&&!self.paused&&!self.sleeping&&!self.layoutEditing)[self.manager performZoneZoom:candidate];
-   return NULL;
-  }
- }
- if(type==kCGEventLeftMouseDragged){self.zoomPrepareToken++;self.preparedZoom=nil;return event;}
- if(type!=kCGEventLeftMouseDown)return event;
- if(!self.permissionGranted||self.paused||self.sleeping||self.layoutEditing||!self.zones.count)return event;
- NSString *action=[NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
- if(action.length&&([action caseInsensitiveCompare:@"Minimize"]==NSOrderedSame||[action caseInsensitiveCompare:@"None"]==NSOrderedSame))return event;
- // Respect modified clicks (including Option) and leave controls/document text alone.
- CGEventFlags flags=CGEventGetFlags(event);
- if(flags&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift))return event;
- pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
- if(pid<=0||pid==getpid())return event;
- CGPoint p=CGEventGetLocation(event);NSPoint point=NSMakePoint(p.x,p.y);
- int64_t clicks=CGEventGetIntegerValueField(event,kCGMouseEventClickState);
- if(clicks==1){
-  self.preparedZoom=nil;self.preparedZoomPID=pid;self.preparedZoomPoint=point;
-  NSUInteger token=++self.zoomPrepareToken;__weak SZApp *weak=self;
-  [self.manager prepareZoneZoomAt:point pid:pid completion:^(id candidate){SZApp *app=weak;if(app&&app.zoomPrepareToken==token)app.preparedZoom=candidate;}];
-  return event;
- }
- if(clicks!=2)return event;
- id candidate=nil;
- if(self.preparedZoomPID==pid&&hypot(point.x-self.preparedZoomPoint.x,point.y-self.preparedZoomPoint.y)<=5)candidate=self.preparedZoom;
- self.preparedZoom=nil;self.zoomPrepareToken++;
- if(!candidate)candidate=[self.manager zoneZoomCandidateAt:point pid:pid];
- if(!candidate)return event;
- // Consume the complete second click pair before AppKit receives it.
- self.pressedZoom=candidate;self.suppressZoomUp=YES;[self cancelTracking];
- return NULL;
-}
 - (void)updatePermission{
  BOOL granted=AXIsProcessTrusted();
  BOOL changed=!self.permissionKnown||self.permissionGranted!=granted;
  self.permissionKnown=YES;self.permissionGranted=granted;
  if(changed){
-  [self cancelTracking];[self installGlobalMouseMonitor];if(granted)[self installZoomTap];else[self removeZoomTap];[self.manager permissionChanged];
+  [self cancelTracking];[self installGlobalMouseMonitor];[self.manager permissionChanged];
   if(granted){self.status=@"辅助功能已授权，窗口管理可用";[self.manager checkPID:self.lastPID];}
   else{self.status=@"辅助功能未授权";if(self.layoutEditing)[self cancelLayoutEditing];}
   self.item.button.toolTip=self.status;
- }else if(granted){if(!self.mouseUpMonitor)[self installGlobalMouseMonitor];if(!self.zoomTap)[self installZoomTap];}
+ }else if(granted&&!self.mouseUpMonitor)[self installGlobalMouseMonitor];
  if(granted&&self.permissionTimer){[self.permissionTimer invalidate];self.permissionTimer=nil;}
 }
 - (void)permissionTick:(NSTimer *)timer{
@@ -329,7 +252,7 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  [self add:menu title:@"重新检测授权" action:@selector(recheckPermission:) object:nil];
  if(self.layoutEditing){
   [menu addItem:NSMenuItem.separatorItem];
-  if(self.livePanel||self.directDivider){[self add:menu title:@"保存并结束实时调整" action:@selector(saveLive:) object:nil];[self add:menu title:@"取消实时调整" action:@selector(cancelLive:) object:nil];}
+  if(self.directDivider){[self add:menu title:@"保存并结束实时调整" action:@selector(saveLive:) object:nil];[self add:menu title:@"取消实时调整" action:@selector(cancelLive:) object:nil];}
   return;
  }
  if(self.status.length){NSMenuItem *i=[self add:menu title:self.status action:nil object:nil];i.enabled=NO;}
@@ -338,7 +261,6 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  NSString *key=SZDisplayKey(s);NSMenu *sub=[NSMenu new];NSMenuItem *screen=[self add:menu title:s.localizedName action:nil object:nil];screen.submenu=sub;
  for(NSInteger i=0;i<5;i++)[self add:sub title:names[i] action:@selector(preset:) object:@[key,@(i)]];
  [self add:sub title:@"编辑分区…" action:@selector(edit:) object:key];
- [self add:sub title:@"实时调整分割线（桌面）" action:@selector(editLive:) object:key].enabled=[self.store rootForKey:key]!=nil;
  [self add:sub title:@"停用此屏布局" action:@selector(disable:) object:key];
  }
  [menu addItem:NSMenuItem.separatorItem];
@@ -350,7 +272,7 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  NSMenuItem *autoItem=[self add:menu title:@"拖入分区自动绑定" action:@selector(toggleAutoSnap:) object:nil];autoItem.state=self.autoSnap?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *reassign=[self add:menu title:@"拖入其他分区自动换区" action:@selector(toggleAutoReassign:) object:nil];reassign.state=self.autoReassign?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;
- if(self.permissionGranted){BOOL active=self.zoomTap&&CGEventTapIsEnabled(self.zoomTap);NSMenuItem *zoomStatus=[self add:menu title:active?@"分区双击控制：已启用":@"分区双击拦截不可用（仅事后约束）" action:nil object:nil];zoomStatus.enabled=NO;}
+ if(self.permissionGranted){NSMenuItem *zoomStatus=[self add:menu title:@"分区双击控制：安全监听模式" action:nil object:nil];zoomStatus.enabled=NO;}
  if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
  [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil];
@@ -364,7 +286,7 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
 }
 - (void)recheckPermission:(id)sender{
  [self updatePermission];
- if(self.permissionGranted){[self installGlobalMouseMonitor];[self removeZoomTap];[self installZoomTap];self.status=@"辅助功能已授权";[self.manager checkPID:self.lastPID];}
+ if(self.permissionGranted){[self installGlobalMouseMonitor];self.status=@"辅助功能已授权";[self.manager checkPID:self.lastPID];}
  else{self.status=@"系统尚未授予当前 ScreenZone 实例权限";[self watchPermission];}
  self.item.button.toolTip=self.status;
 }
@@ -396,8 +318,9 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  NSDictionary *zones=[self combinedZonesForCanvas:canvas key:key];
  NSScreen *screen=[self screenFor:key];NSError *error=nil;
  BOOL commit=save&&zones&&screen&&NSEqualRects(screen.visibleFrame,canvas.screenFrame)&&[self.store saveRoot:canvas.draft key:key error:&error];
+ [self.dividerWatchdog invalidate];self.dividerWatchdog=nil;
  self.layoutEditing=NO;self.directDivider=NO;self.directHandle=nil;canvas.layoutChanged=nil;canvas.cancelEditing=nil;
- [self.livePanel orderOut:nil];self.livePanel=nil;self.liveCanvas=nil;self.liveKey=nil;
+ self.liveCanvas=nil;self.liveKey=nil;
  [self.manager endLiveLayout:token zones:commit?zones:self.zones primaryTop:self.primaryTop commit:commit];
  if(commit){
   NSString *prefix=[key stringByAppendingString:@"/"];NSMutableSet *keep=[NSMutableSet set];for(NSString *zone in zones)if([zone hasPrefix:prefix])[keep addObject:zone];
@@ -408,7 +331,7 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
 }
 - (void)cancelLayoutEditing{
  if(!self.layoutEditing)return;
- if(!self.livePanel&&!self.directDivider&&NSApp.modalWindow)[NSApp abortModal];
+ if(!self.directDivider&&NSApp.modalWindow)[NSApp abortModal];
  [self finishLayoutEditingSaving:NO];
 }
 - (BOOL)handleDivider:(NSString *)display divider:(NSString *)divider phase:(NSInteger)phase point:(NSPoint)point{
@@ -420,7 +343,13 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
   if(!handle)return NO;
   SZLayoutCanvas *canvas=[[SZLayoutCanvas alloc]initWithFrame:NSZeroRect];canvas.draft=root;canvas.screenFrame=screen.visibleFrame;canvas.screenScale=screen.backingScaleFactor;
   self.directDivider=YES;self.directHandle=handle;self.directStart=point;
-  [self beginLayoutEditingForKey:display canvas:canvas];return YES;
+  [self beginLayoutEditingForKey:display canvas:canvas];
+  // An interrupted mouse sequence must never leave editing active. This
+  // watchdog exists only during a divider gesture, not during idle operation.
+  self.dividerDeadline=NSProcessInfo.processInfo.systemUptime+120;
+  self.dividerWatchdog=[NSTimer timerWithTimeInterval:.25 target:self selector:@selector(checkDividerGesture:) userInfo:nil repeats:YES];
+  self.dividerWatchdog.tolerance=.05;
+  [NSRunLoop.mainRunLoop addTimer:self.dividerWatchdog forMode:NSRunLoopCommonModes];return YES;
  }
  if(!self.directDivider||!self.layoutEditing||![self.liveKey isEqual:display]||![self.directHandle[@"id"] isEqual:divider])return NO;
  SZLayoutCanvas *canvas=self.liveCanvas;NSScreen *screen=[self screenFor:display];
@@ -444,24 +373,17 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  if(phase==2)[self finishLayoutEditingSaving:YES];
  return YES;
 }
+- (void)checkDividerGesture:(NSTimer *)timer{
+ if(!self.directDivider||!self.layoutEditing){[timer invalidate];self.dividerWatchdog=nil;return;}
+ if(self.paused||self.sleeping||self.hidden||NSProcessInfo.processInfo.systemUptime>=self.dividerDeadline){
+  [self cancelLayoutEditing];return;
+ }
+ // A missing mouse-up (Space transition, interrupted capture) cancels the
+ // unsaved change. A normal mouse-up is handled directly by the divider.
+ if(!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))[self cancelLayoutEditing];
+}
 - (void)saveLive:(id)sender{[self finishLayoutEditingSaving:YES];}
 - (void)cancelLive:(id)sender{[self cancelLayoutEditing];}
-- (void)editLive:(NSMenuItem *)item{
- if(self.layoutEditing)return;
- NSString *key=item.representedObject;NSScreen *screen=[self screenFor:key];NSDictionary *root=[self.store rootForKey:key];
- if(!screen||!root||!SZZones(root,screen.visibleFrame,screen.backingScaleFactor)){self.status=@"请先创建有效分区";return;}
- NSRect frame=screen.visibleFrame;
- SZLayoutCanvas *canvas=[[SZLayoutCanvas alloc]initWithFrame:NSMakeRect(0,0,NSWidth(frame),NSHeight(frame))];
- canvas.desktopMode=YES;canvas.draft=root;canvas.screenFrame=frame;canvas.screenScale=screen.backingScaleFactor;
- [self beginLayoutEditingForKey:key canvas:canvas];
- SZLivePanel *panel=[[SZLivePanel alloc]initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
- panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;panel.hasShadow=NO;panel.movable=NO;panel.movableByWindowBackground=NO;panel.hidesOnDeactivate=NO;panel.level=NSFloatingWindowLevel+2;
- panel.collectionBehavior=NSWindowCollectionBehaviorMoveToActiveSpace|NSWindowCollectionBehaviorIgnoresCycle;
- panel.contentView=canvas;self.livePanel=panel;
- __weak SZApp *weak=self;canvas.cancelEditing=^{[weak cancelLayoutEditing];};
- [panel makeFirstResponder:canvas];[panel makeKeyAndOrderFront:nil];
- self.item.button.toolTip=@"实时调整：拖动蓝色分割线，菜单栏保存或取消";
-}
 - (void)edit:(NSMenuItem *)item{
  if(self.layoutEditing)return;
  NSString *key=item.representedObject;NSScreen *screen=[self screenFor:key];if(!screen)return;
@@ -491,10 +413,10 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  [self.manager setMaximizeOnPlacement:self.maximizeOnPlacement];[self cancelTracking];
 }
 - (void)toggleAutoReassign:(id)sender{self.autoReassign=!self.autoReassign;[NSUserDefaults.standardUserDefaults setBool:!self.autoReassign forKey:@"disableAutoReassign"];[self.manager setAutoReassign:self.autoReassign];[self cancelTracking];}
-- (void)togglePause:(id)sender{self.paused=!self.paused;[self cancelTracking];[self.manager setPaused:self.paused||self.sleeping];[self reload];}
-- (void)toggleLines:(id)sender{self.hidden=!self.hidden;[NSUserDefaults.standardUserDefaults setBool:self.hidden forKey:@"hideLines"];[self reload];}
+- (void)togglePause:(id)sender{[self cancelLayoutEditing];self.paused=!self.paused;[self cancelTracking];[self.manager setPaused:self.paused||self.sleeping];[self reload];}
+- (void)toggleLines:(id)sender{[self cancelLayoutEditing];self.hidden=!self.hidden;[NSUserDefaults.standardUserDefaults setBool:self.hidden forKey:@"hideLines"];[self reload];}
 - (void)refresh:(id)sender{[self reload];[self.manager checkPID:self.lastPID];}
 - (void)quit:(id)sender{[NSApp terminate:nil];}
-- (void)applicationWillTerminate:(NSNotification *)n{[self removeZoomTap];[self.permissionTimer invalidate];self.permissionTimer=nil;[self cancelLayoutEditing];[self cancelTracking];if(self.mouseUpMonitor)[NSEvent removeMonitor:self.mouseUpMonitor];if(self.localMouseUpMonitor)[NSEvent removeMonitor:self.localMouseUpMonitor];[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)applicationWillTerminate:(NSNotification *)n{[self.dividerWatchdog invalidate];self.dividerWatchdog=nil;[self.permissionTimer invalidate];self.permissionTimer=nil;[self cancelLayoutEditing];[self cancelTracking];if(self.mouseUpMonitor)[NSEvent removeMonitor:self.mouseUpMonitor];if(self.localMouseUpMonitor)[NSEvent removeMonitor:self.localMouseUpMonitor];[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end
 int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;__attribute__((objc_precise_lifetime)) SZApp *delegate=[SZApp new];app.delegate=delegate;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];[app run];}return 0;}
