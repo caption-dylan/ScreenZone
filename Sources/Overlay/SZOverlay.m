@@ -48,7 +48,7 @@
   NSPanel *p=[[NSPanel alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
   p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.ignoresMouseEvents=YES;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+1;
   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
-  p.contentView=[[SZPreviewView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(rect),NSHeight(rect))];self.preview=p;
+  SZPreviewView *view=[[SZPreviewView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(rect),NSHeight(rect))];view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;p.contentView=view;self.preview=p;
  }
  [self.preview setFrame:rect display:YES];[self.preview orderFrontRegardless];
 }

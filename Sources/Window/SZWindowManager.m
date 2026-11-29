@@ -49,15 +49,16 @@ static BOOL ordinary(AXUIElementRef e){CFTypeRef role=attr(e,kAXRoleAttribute),s
 static BOOL isWindow(AXUIElementRef element){
  CFTypeRef role=attr(element,kAXRoleAttribute);BOOL result=role&&CFEqual(role,kAXWindowRole);if(role)CFRelease(role);return result;
 }
+static BOOL foreignWindow(AXUIElementRef e){pid_t pid=0;return AXUIElementGetPid(e,&pid)==kAXErrorSuccess&&pid>0&&pid!=getpid()&&isWindow(e);}
 static AXUIElementRef windowAtPoint(NSPoint point,pid_t fallbackPID){
  AXUIElementRef system=AXUIElementCreateSystemWide(),hit=NULL;
  AXUIElementSetMessagingTimeout(system,.15);
  AXError err=AXUIElementCopyElementAtPosition(system,(float)point.x,(float)point.y,&hit);CFRelease(system);
  if(err==kAXErrorSuccess&&hit){
   AXUIElementSetMessagingTimeout(hit,.15);
-  if(isWindow(hit))return hit;
+  if(foreignWindow(hit))return hit;
   CFTypeRef window=attr(hit,kAXWindowAttribute);
-  if(window&&CFGetTypeID(window)==AXUIElementGetTypeID()&&isWindow((AXUIElementRef)window)){CFRelease(hit);return (AXUIElementRef)window;}
+  if(window&&CFGetTypeID(window)==AXUIElementGetTypeID()&&foreignWindow((AXUIElementRef)window)){CFRelease(hit);return (AXUIElementRef)window;}
   if(window)CFRelease(window);
   // Some custom-titlebar applications expose only a parent chain.
   for(int i=0;i<8;i++){
@@ -65,7 +66,7 @@ static AXUIElementRef windowAtPoint(NSPoint point,pid_t fallbackPID){
    if(!parent)break;
    if(CFGetTypeID(parent)!=AXUIElementGetTypeID()){CFRelease(parent);break;}
    hit=(AXUIElementRef)parent;AXUIElementSetMessagingTimeout(hit,.15);
-   if(isWindow(hit))return hit;
+   if(foreignWindow(hit))return hit;
   }
   if(hit)CFRelease(hit);
  }else if(hit)CFRelease(hit);
@@ -166,7 +167,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  if(!frame(drag.element,&current)||!SZIsWindowMove(drag.initial,current,point.x-drag.origin.x,point.y-drag.origin.y))return nil;
  SZBinding *binding=[self binding:drag.element];
  if(binding&&!option)return nil;
- // Keep preview stable within 3 points of its previous boundary; release always uses exact hit.
+ // Exact half-open hit; the preview sampler separately applies hysteresis.
  for(NSString *key in self.dragZones){
   if(binding&&[binding.zone isEqual:key])continue;
   if(SZPointInZone(convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y))return key;
@@ -182,7 +183,8 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     SZRect z=convert(self.dragZones[drag.previewZone].rectValue,self.primaryTop);
     SZRect padded={z.x-3,z.y-3,z.w+6,z.h+6};SZRect current;
     SZBinding *binding=[self binding:drag.element];
-    if((!binding||option)&&AXIsProcessTrusted()&&SZPointInZone(padded,point.x,point.y)&&frame(drag.element,&current)&&SZIsWindowMove(drag.initial,current,point.x-drag.origin.x,point.y-drag.origin.y))zone=drag.previewZone;
+    NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:drag.pid];
+    if(app.active&&!app.hidden&&(!binding||option)&&AXIsProcessTrusted()&&SZPointInZone(padded,point.x,point.y)&&frame(drag.element,&current)&&SZIsWindowMove(drag.initial,current,point.x-drag.origin.x,point.y-drag.origin.y))zone=drag.previewZone;
    }
    drag.previewZone=zone;
   }
@@ -213,7 +215,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  SZRect original,actual;if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){[self message:@"窗口不可移动或不可调整尺寸"];return;}
  SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=(AXUIElementRef)CFRetain(e);b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
  if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
- if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){SZRect now;if(frame(e,&now))apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;[self message:@"换区失败，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
+ if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){SZRect now;if(frame(e,&now))apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:@"换区失败，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
  [self.bindings addObject:b];
  if(![self observe:b]){[self remove:b];[self message:@"窗口缺少必要的 AX 通知，未绑定"];return;}
  if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){
