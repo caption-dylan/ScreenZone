@@ -9,6 +9,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Reject desktop-wide input interception
+        run: |
+          if grep -REn 'CGEventTapCreate[[:space:]]*\(|kCGEventTapOptionDefault|SZLivePanel|dispatch_semaphore_wait[[:space:]]*\(' Sources/App Sources/Overlay Sources/Window; then
+            echo "Unsafe global input interception or desktop-wide interactive panel"
+            exit 1
+          fi
       - run: cc -std=c11 -Wall -Wextra -Werror Tests/geometry.c Sources/Core/SZGeometry.c -lm -o /tmp/sz-geometry && /tmp/sz-geometry
   macos:
     name: macOS 15 legacy package
