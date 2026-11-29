@@ -128,7 +128,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property BOOL paused,hidden,sleeping;
 @property(nonatomic,strong) NSString *status;
 @property(nonatomic,strong) id mouseUpMonitor,localMouseUpMonitor;
-@property(nonatomic) BOOL autoSnap,autoReassign,maximizeOnPlacement,trackingDrag,samplePending;
+@property(nonatomic) BOOL autoSnap,autoReassign,maximizeOnPlacement,trackingDrag,samplePending,zoomClick;
 @property(nonatomic) BOOL directDivider;
 @property(nonatomic,copy) NSDictionary *directHandle;
 @property(nonatomic) NSPoint directStart;
@@ -207,8 +207,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.permissionTimer.tolerance=.2;[NSRunLoop.mainRunLoop addTimer:self.permissionTimer forMode:NSRunLoopCommonModes];
 }
 - (void)cancelTracking{
- self.trackingDrag=NO;self.samplePending=NO;self.dragToken++;
- [self.overlay hidePreview];[self.manager cancelDrag];
+ self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;
+ [self.overlay hidePreview];[self.manager cancelDrag];[self.manager cancelZoomVerification];
 }
 - (NSPoint)quartzPoint:(NSEvent *)event{
  CGEventRef cg=event.CGEvent;if(cg){CGPoint p=CGEventGetLocation(cg);return NSMakePoint(p.x,p.y);}
@@ -217,13 +217,20 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)handleMouse:(NSEvent *)event{
  if(event.type==NSEventTypeLeftMouseDown){
   [self cancelTracking];
-  if(self.layoutEditing||!self.autoSnap||self.paused||self.sleeping||!self.zones.count||!self.permissionGranted||!AXIsProcessTrusted())return;
+  if(self.layoutEditing||self.paused||self.sleeping||!self.zones.count||!self.permissionGranted||!AXIsProcessTrusted())return;
+  // Do not interpret the second click of a title-bar Zoom as a drag.
+  if(event.clickCount>=2){self.zoomClick=YES;return;}
+  if(!self.autoSnap)return;
   self.trackingDrag=YES;self.lastDragSample=0;
   [self.manager beginDragAt:[self quartzPoint:event] fallbackPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier token:self.dragToken];return;
  }
  if(event.type==NSEventTypeLeftMouseUp){
   BOOL active=self.trackingDrag;NSUInteger token=self.dragToken;
-  self.trackingDrag=NO;self.samplePending=NO;self.dragToken++;[self.overlay hidePreview];
+  BOOL zoom=self.zoomClick||(!active&&event.clickCount>=2);
+  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;[self.overlay hidePreview];
+  if(zoom&&!self.layoutEditing&&!self.paused&&!self.sleeping&&self.permissionGranted&&self.zones.count){
+   [self.manager verifyNativeZoomPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier];return;
+  }
   if(active)[self.manager endDragAt:[self quartzPoint:event] option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token];
   else [self.manager finishMouseInteraction];return;
  }
