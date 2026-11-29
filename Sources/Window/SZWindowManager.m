@@ -186,7 +186,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 - (NSString *)displayAt:(NSPoint)point;
 - (NSString *)displayForZone:(NSString *)zone;
 - (BOOL)crossMove:(SZDragSession *)drag current:(SZRect)current point:(NSPoint)point;
-- (void)resolveCrossFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start;
+- (void)resolveDropFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start option:(BOOL)option;
 @property(nonatomic) CGFloat primaryTop;
 @property(nonatomic) NSPoint gestureStart;
 @property(nonatomic) pid_t gesturePID;
@@ -432,7 +432,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
      if(self.gestureToken!=token)return;
      self.crossReleasePending=NO;self.gestureToken=0;
-     if(!self.drag&&!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))[self resolveCrossFallbackAt:point pid:pid start:start];
+     if(!self.drag&&!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))[self resolveDropFallbackAt:point pid:pid start:start option:option];
      [self completePendingInteraction];
     });return;
    }
@@ -440,7 +440,8 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   }
   // Give native window movement a short settle interval; keep the session
   // alive so original-zone correction cannot race the destination decision.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
+  NSUInteger settle=drag.titlebarStart?100:55;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)settle*NSEC_PER_MSEC),self.queue,^{
    if(self.drag!=drag||drag.token!=token)return;
    NSString *zone=[self dropZoneForDrag:drag point:point option:option];self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
    if(!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
@@ -453,8 +454,8 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
      // If there is a target zone we create a fresh binding; if not, the window
      // stays where the user released it. A failed destination binding never
      // restores the old screen's constraint.
-     if(!cross&&!zone&&binding&&destination&&![[self displayForZone:binding.zone] isEqual:destination]){
-      [self resolveCrossFallbackAt:point pid:drag.pid start:drag.origin];
+     if(!cross&&!zone&&binding&&destination){
+      [self resolveDropFallbackAt:point pid:drag.pid start:drag.origin option:option];
      }else if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
      NSValue *value=zone?self.dragZones[zone]:nil;
      if(value)[self bindElement:drag.element pid:drag.pid zone:zone target:convert(value.rectValue,self.primaryTop)];
@@ -464,10 +465,12 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   });
  });
 }
-- (void)resolveCrossFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start{
+- (void)resolveDropFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start option:(BOOL)option{
  if(self.managementPaused||self.liveActive||!AXIsProcessTrusted())return;
  NSString *source=[self displayAt:start],*destination=[self displayAt:point];
- if(!source||!destination||[source isEqual:destination])return;
+ if(!source||!destination)return;
+ BOOL cross=![source isEqual:destination];
+ if(!cross&&(!self.autoSnapEnabled||(!option&&!self.automaticReassignment)))return;
  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
  if(!app.active||app.hidden||app.terminated)return;
  AXUIElementRef current=focused(pid);if(!current)return;
@@ -475,18 +478,22 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  SZRect actual,initial=binding?binding.lastFrame:(SZRect){0};
  BOOL valid=binding&&[[self displayForZone:binding.zone] isEqual:source]
   &&SZPointInZone(initial,start.x,start.y)&&start.y-initial.y<=70
-  &&frame(current,&actual)&&!flag(current,CFSTR("AXFullScreen"))&&!flag(current,kAXMinimizedAttribute)
-  &&SZIsCrossDisplayMove(initial,actual,convert(self.displayFrames[source].rectValue,self.primaryTop),convert(self.displayFrames[destination].rectValue,self.primaryTop),start.x,start.y,point.x,point.y);
+  &&frame(current,&actual)&&!flag(current,CFSTR("AXFullScreen"))&&!flag(current,kAXMinimizedAttribute);
  if(valid){
-  [self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];
+  valid=cross?SZIsCrossDisplayMove(initial,actual,convert(self.displayFrames[source].rectValue,self.primaryTop),convert(self.displayFrames[destination].rectValue,self.primaryTop),start.x,start.y,point.x,point.y)
+   :SZIsTitlebarMove(initial,actual,point.x-start.x,point.y-start.y);
+ }
+ if(valid){
+  NSString *oldZone=binding.zone;
+  if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
   if(self.autoSnapEnabled){
    NSString *best=nil;double score=-1;
    for(NSString *key in [self.dragZones.allKeys sortedArrayUsingSelector:@selector(compare:)]){
     if(![[self displayForZone:key] isEqual:destination])continue;
-    double s=SZConfirmedDropScore(actual,convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y,false);
-    if(s>score){score=s;best=key;}
+    double v=SZConfirmedDropScore(actual,convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y,false);
+    if(v>score){score=v;best=key;}
    }
-   if(best)[self bindElement:current pid:pid zone:best target:convert(self.dragZones[best].rectValue,self.primaryTop)];
+   if(best&&![oldZone isEqual:best])[self bindElement:current pid:pid zone:best target:convert(self.dragZones[best].rectValue,self.primaryTop)];
   }
  }
  CFRelease(current);
