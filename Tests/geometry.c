@@ -42,5 +42,17 @@ int main(void){
  SZRect original={0,0,500,600};
  r=SZReflowWindow(original,oldZone,newZone);assert(SZRectNear(r,newZone,0));
  r=SZReflowWindow(original,oldZone,oldZone);assert(SZRectNear(r,original,0));
+ // Delayed AX samples and native constrained motion.
+ assert(SZIsWindowMove(initial,(SZRect){-320,50,400,300},300,0));
+ assert(!SZIsWindowMove(initial,(SZRect){-500,200,400,300},300,0));
+ assert(!SZIsWindowMove(initial,(SZRect){-200,50,420,300},300,0));
+ SZRect left={0,0,500,600},right={502,0,500,600};
+ SZRect crossing={350,30,420,400};
+ assert(SZDropScore(crossing,right,650,80,false)>SZDropScore(crossing,left,650,80,false));
+ assert(SZDropScore(crossing,right,501,80,true)>SZDropScore(crossing,left,501,80,false));
+ assert(SZDropScore(crossing,left,900,100,false)<0);
+ assert(SZDropScore((SZRect){10,10,100,100},right,600,50,false)<0);
+ assert(SZDropScore((SZRect){-800,0,600,300},(SZRect){-900,0,800,600},-550,30,false)>0);
+ assert(SZPointInset(left,250,30)==30);
  return 0;
 }

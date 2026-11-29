@@ -19,5 +19,6 @@
 - (void)sampleDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *zone))completion;
 - (void)endDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token;
 - (void)cancelDrag;
+- (void)setAutoReassign:(BOOL)enabled;
 - (void)removePID:(pid_t)pid;
 @end

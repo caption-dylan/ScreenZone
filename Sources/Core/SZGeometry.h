@@ -8,6 +8,9 @@ SZRect SZConstrainInteraction(SZRect previous,SZRect window,SZRect zone);
 // Reflow a window when its assigned zone changes, preserving edge anchors and free sizes.
 SZRect SZReflowWindow(SZRect window,SZRect oldZone,SZRect newZone);
 bool SZRectNear(SZRect a,SZRect b,double tolerance);
+double SZOverlapFraction(SZRect window,SZRect zone);
+double SZPointInset(SZRect zone,double x,double y);
+double SZDropScore(SZRect window,SZRect zone,double x,double y,bool previous);
 bool SZPointInZone(SZRect zone,double x,double y);
 bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy);
 bool SZContains(SZRect zone,SZRect window,double tolerance);

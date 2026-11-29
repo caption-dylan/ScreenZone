@@ -40,6 +40,27 @@ SZRect SZReflowWindow(SZRect w,SZRect oldZone,SZRect newZone){
  reflowAxis(w.y,w.h,oldZone.y,oldZone.h,newZone.y,newZone.h,&r.y,&r.h);
  return SZClamp(r,newZone);
 }
+double SZOverlapFraction(SZRect w,SZRect z){
+ if(!SZValid(w)||!SZValid(z))return 0;
+ double width=fmax(0,fmin(w.x+w.w,z.x+z.w)-fmax(w.x,z.x));
+ double height=fmax(0,fmin(w.y+w.h,z.y+z.h)-fmax(w.y,z.y));
+ double denom=fmin(w.w*w.h,z.w*z.h);
+ return isfinite(denom)&&denom>0?fmin(1,width*height/denom):0;
+}
+double SZPointInset(SZRect z,double x,double y){
+ if(!SZValid(z)||!isfinite(x)||!isfinite(y))return -INFINITY;
+ return fmin(fmin(x-z.x,z.x+z.w-x),fmin(y-z.y,z.y+z.h-y));
+}
+double SZDropScore(SZRect w,SZRect z,double x,double y,bool previous){
+ double inset=SZPointInset(z,x,y),overlap=SZOverlapFraction(w,z);
+ // Never snap to a distant screen or zone. Allow only a small divider-gap tolerance.
+ if(inset < -8 || overlap < .035)return -1;
+ bool center=SZPointInZone(z,w.x+w.w/2,w.y+w.h/2);
+ // An intentional cursor well inside a zone takes precedence; near a divider
+ // actual overlap, center and a small hysteresis favor a stable destination.
+ double intent=inset>=12?2:inset>=0?.15:0;
+ return intent+overlap+(center?.15:0)+(previous?.10:0);
+}
 bool SZPointInZone(SZRect z,double x,double y){
  return SZValid(z)&&isfinite(x)&&isfinite(y)&&x>=z.x&&x<z.x+z.w&&y>=z.y&&y<z.y+z.h;
 }
@@ -47,9 +68,15 @@ bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy){
  if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
  // Actual translation must track the pointer and preserve size. Reject content drags and resizing.
  double distance=hypot(dx,dy),mx=current.x-start.x,my=current.y-start.y;
- if(distance<8||hypot(mx,my)<6||fabs(current.w-start.w)>2||fabs(current.h-start.h)>2)return false;
- double tolerance=fmin(30,fmax(10,distance*.15));
- return hypot(mx-dx,my-dy)<=tolerance;
+ double movement=hypot(mx,my);
+ if(distance<8||movement<6||fabs(current.w-start.w)>3||fabs(current.h-start.h)>3)return false;
+ double tolerance=fmin(42,fmax(12,distance*.18));
+ if(hypot(mx-dx,my-dy)<=tolerance)return true;
+ // Native magnetic edges and asynchronous AX samples can shorten a move.
+ // Require aligned real translation, not exact pointer displacement.
+ double projection=(mx*dx+my*dy)/(distance*distance);
+ double cosine=(mx*dx+my*dy)/(distance*movement);
+ return cosine>=.80&&projection>=.25&&projection<=1.35&&movement<=distance*1.4+12;
 }
 bool SZContains(SZRect z,SZRect w,double e){return SZValid(z)&&SZValid(w)&&e>=0&&w.x>=z.x-e&&w.y>=z.y-e&&w.x+w.w<=z.x+z.w+e&&w.y+w.h<=z.y+z.h+e;}
 bool SZSplit(SZRect r,bool vertical,double ratio,double gap,double scale,SZRect *a,SZRect *b){
