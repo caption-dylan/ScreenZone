@@ -2,7 +2,7 @@
 #import <math.h>
 #import "../Layout/SZLayout.h"
 @interface SZDividerView:NSView
-@property(nonatomic,copy) NSString *displayKey,dividerID;
+@property(nonatomic,copy) NSString *displayKey,*dividerID;
 @property(nonatomic) BOOL horizontal,hovered,dragging,interactive;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic,strong) NSTrackingArea *tracking;
