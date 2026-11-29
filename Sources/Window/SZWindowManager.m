@@ -43,7 +43,7 @@ static BOOL ordinary(AXUIElementRef e){CFTypeRef role=attr(e,kAXRoleAttribute),s
 @property(nonatomic,strong) dispatch_queue_t queue;
 @property(nonatomic,strong) NSMutableArray<SZBinding *> *bindings;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,SZPIDObserver *> *observers;
-@property BOOL paused;
+@property(nonatomic) BOOL managementPaused;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
 @end
 static void callback(AXObserverRef o,AXUIElementRef e,CFStringRef n,void *context){SZWindowManager *manager=(__bridge SZWindowManager *)context;[manager event:e destroyed:CFEqual(n,kAXUIElementDestroyedNotification)];}
@@ -57,7 +57,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  BOOL required=YES;for(int i=0;i<5;i++){AXError err=AXObserverAddNotification(o.observer,b.element,notifications()[i],(__bridge void *)self);if(i<3&&err!=kAXErrorSuccess&&err!=kAXErrorNotificationAlreadyRegistered)required=NO;}return required;}
 - (BOOL)authorized{if(AXIsProcessTrusted())return YES;for(SZBinding *b in self.bindings.copy)[self remove:b];[self message:@"辅助功能权限不可用，窗口管理已停止"];return NO;}
 - (void)enforce:(SZBinding *)b maximize:(BOOL)max {
- if(self.paused||!b.available||b.unsupported||![self authorized]||![self.bindings containsObject:b])return;
+ if(self.managementPaused||!b.available||b.unsupported||![self authorized]||![self.bindings containsObject:b])return;
  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:b.pid];
  if(!app||app.terminated){[self remove:b];return;}
  if(app.hidden||flag(b.element,CFSTR("AXFullScreen"))||flag(b.element,kAXMinimizedAttribute))return;
@@ -71,7 +71,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 }
 - (void)event:(AXUIElementRef)e destroyed:(BOOL)destroyed{CFRetain(e);dispatch_async(self.queue,^{SZBinding *b=[self binding:e];CFRelease(e);if(!b)return;if(destroyed){[self remove:b];return;}if(b.scheduled)return;b.scheduled=YES;NSUInteger generation=b.generation;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC),self.queue,^{if(generation!=b.generation)return;b.scheduled=NO;[self enforce:b maximize:NO];});});}
 - (void)bindPID:(pid_t)pid zone:(NSString *)zone frame:(NSRect)r primaryTop:(CGFloat)top{dispatch_async(self.queue,^{
- if(self.paused||![self authorized])return;
+ if(self.managementPaused||![self authorized])return;
  AXUIElementRef e=focused(pid);if(!e){[self message:@"没有可用的前台窗口"];return;}
  SZRect original,actual,target=convert(r,top);if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){CFRelease(e);[self message:@"窗口不可移动或不可调整尺寸"];return;}
  SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=e;b.pid=pid;b.zone=zone;b.target=target;b.available=YES;
@@ -88,7 +88,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (void)unbindPID:(pid_t)pid{[self forFocused:pid block:^(SZBinding *b){[self remove:b];[self message:@"已解除绑定"]; }];}
 - (void)removeDeletedZonesForDisplay:(NSString *)display keeping:(NSSet<NSString *> *)keep{dispatch_async(self.queue,^{NSString *prefix=[display stringByAppendingString:@"/"];for(SZBinding *b in self.bindings.copy)if([b.zone hasPrefix:prefix]&&![keep containsObject:b.zone])[self remove:b];});}
 - (void)refreshZones:(NSDictionary *)zones primaryTop:(CGFloat)top{dispatch_async(self.queue,^{for(SZBinding *b in self.bindings.copy){NSValue *v=zones[b.zone];b.generation++;b.scheduled=NO;b.available=v!=nil;if(v){b.target=convert(v.rectValue,top);b.unsupported=NO;[self enforce:b maximize:NO];}}});}
-- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.paused=p;if(!p)for(SZBinding *b in self.bindings.copy)[self enforce:b maximize:NO];});}
+- (void)setPaused:(BOOL)p{dispatch_async(self.queue,^{self.managementPaused=p;if(!p)for(SZBinding *b in self.bindings.copy)[self enforce:b maximize:NO];});}
 - (void)checkPID:(pid_t)pid{dispatch_async(self.queue,^{if(![self authorized])return;for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self enforce:b maximize:NO];});}
 - (void)removePID:(pid_t)pid{dispatch_async(self.queue,^{for(SZBinding *b in self.bindings.copy)if(b.pid==pid)[self remove:b];});}
 @end

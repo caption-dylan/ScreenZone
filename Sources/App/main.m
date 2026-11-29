@@ -18,7 +18,7 @@
 - (CGFloat)primaryTop{return NSMaxY(NSScreen.screens.firstObject.frame);}
 - (void)applicationDidFinishLaunching:(NSNotification *)n{
  self.store=[SZLayoutStore new];self.overlay=[SZOverlay new];self.manager=[SZWindowManager new];self.status=self.store.warning;
- __weak typeof(self) weak=self;self.manager.report=^(NSString *s){weak.status=s;weak.item.button.toolTip=s;};
+ __weak SZApp *weak=self;self.manager.report=^(NSString *s){weak.status=s;weak.item.button.toolTip=s;};
  self.lastPID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  self.hidden=[NSUserDefaults.standardUserDefaults boolForKey:@"hideLines"];
  self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
