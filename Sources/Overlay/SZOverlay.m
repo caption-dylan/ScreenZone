@@ -1,21 +1,49 @@
 #import "SZOverlay.h"
 #import <math.h>
-@interface SZLineView:NSView
-@property(nonatomic,copy) NSArray<NSValue *> *rects;
-@property CGFloat scale;
+#import "../Layout/SZLayout.h"
+@interface SZDividerView:NSView
+@property(nonatomic,copy) NSString *displayKey,*dividerID;
+@property(nonatomic) BOOL horizontal,hovered,dragging,interactive;
+@property(nonatomic) CGFloat scale;
+@property(nonatomic,strong) NSTrackingArea *tracking;
+@property(nonatomic,copy) BOOL(^gesture)(NSString *,NSString *,NSInteger,NSPoint);
 @end
-@implementation SZLineView
+@implementation SZDividerView
+- (BOOL)isOpaque{return NO;}
+- (BOOL)mouseDownCanMoveWindow{return NO;}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event{return YES;}
+- (NSCursor *)resizeCursor{return self.horizontal?NSCursor.resizeUpDownCursor:NSCursor.resizeLeftRightCursor;}
+- (void)updateTrackingAreas{
+ [super updateTrackingAreas];if(self.tracking)[self removeTrackingArea:self.tracking];
+ self.tracking=[[NSTrackingArea alloc]initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];[self addTrackingArea:self.tracking];
+}
+- (void)resetCursorRects{[super resetCursorRects];if(self.interactive)[self addCursorRect:self.bounds cursor:self.resizeCursor];}
+- (void)mouseEntered:(NSEvent *)event{if(!self.interactive)return;self.hovered=YES;[self.resizeCursor set];self.needsDisplay=YES;}
+- (void)mouseExited:(NSEvent *)event{self.hovered=NO;if(!self.dragging)[NSCursor.arrowCursor set];self.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty{
+ // A barely nonzero alpha strip is hit-testable; everything outside it is untouched.
+ [[NSColor.blackColor colorWithAlphaComponent:.01] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
  BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
- NSColor *color=dark?[NSColor.whiteColor colorWithAlphaComponent:.12]:[NSColor.blackColor colorWithAlphaComponent:.10];[color setFill];
- CGFloat pixel=1/MAX(1,self.scale);
- // Draw only internal edges on the gap centerline; deduplicate shared segments by using right/bottom edges.
- for(NSValue *value in self.rects){NSRect r=value.rectValue;
- if(NSMaxX(r)<NSWidth(self.bounds)-.5){CGFloat x=floor((NSMaxX(r)+1)*self.scale)/self.scale;NSRectFill(NSMakeRect(x,NSMinY(r),pixel,NSHeight(r)));}
- if(NSMinY(r)>.5){CGFloat y=floor((NSMinY(r)-1)*self.scale)/self.scale;NSRectFill(NSMakeRect(NSMinX(r),y,NSWidth(r),pixel));}
- }
+ CGFloat scale=MAX(1,self.scale);CGFloat pixel=1/scale;
+ BOOL active=self.hovered||self.dragging;
+ CGFloat thickness=active?2:pixel;
+ NSColor *color=active?[NSColor.controlAccentColor colorWithAlphaComponent:.85]:[NSColor.whiteColor colorWithAlphaComponent:dark?.22:.32];
+ [color setFill];
+ CGFloat x=floor((NSMidX(self.bounds)-thickness/2)*scale)/scale,y=floor((NSMidY(self.bounds)-thickness/2)*scale)/scale;
+ NSRectFill(self.horizontal?NSMakeRect(0,y,NSWidth(self.bounds),thickness):NSMakeRect(x,0,thickness,NSHeight(self.bounds)));
 }
 - (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
+- (void)mouseDown:(NSEvent *)event{
+ if(!self.interactive||!self.gesture)return;
+ self.dragging=self.gesture(self.displayKey,self.dividerID,0,NSEvent.mouseLocation);self.needsDisplay=YES;
+}
+- (void)mouseDragged:(NSEvent *)event{
+ if(self.dragging&&self.gesture){[self.resizeCursor set];self.gesture(self.displayKey,self.dividerID,1,NSEvent.mouseLocation);}
+}
+- (void)mouseUp:(NSEvent *)event{
+ BOOL dragging=self.dragging;self.dragging=NO;self.needsDisplay=YES;
+ if(dragging&&self.gesture)self.gesture(self.displayKey,self.dividerID,2,NSEvent.mouseLocation);
+}
 @end
 @interface SZPreviewView:NSView
 @end
@@ -28,19 +56,34 @@
 }
 @end
 @interface SZOverlay ()
-@property(nonatomic,strong) NSMutableArray<NSPanel *> *panels;
+@property(nonatomic,strong) NSMutableDictionary<NSString *,NSPanel *> *panels;
 @property(nonatomic,strong) NSPanel *preview;
 @end
 @implementation SZOverlay
-- (instancetype)init{if((self=[super init]))_panels=[NSMutableArray array];return self;}
-- (void)showScreen:(NSScreen *)screen zones:(NSDictionary *)zones{
- if(zones.count<2)return;NSRect f=screen.visibleFrame;
- NSPanel *p=[[NSPanel alloc]initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
- p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.ignoresMouseEvents=YES;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel;
- p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
- SZLineView *v=[[SZLineView alloc]initWithFrame:NSMakeRect(0,0,f.size.width,f.size.height)];v.scale=screen.backingScaleFactor;NSMutableArray *rs=[NSMutableArray array];
- for(NSValue *value in zones.allValues){NSRect r=value.rectValue;r.origin.x-=f.origin.x;r.origin.y-=f.origin.y;[rs addObject:[NSValue valueWithRect:r]];}v.rects=rs;p.contentView=v;
- [self.panels addObject:p];[p orderFrontRegardless];
+- (instancetype)init{if((self=[super init]))_panels=[NSMutableDictionary dictionary];return self;}
+- (void)showDividersForScreen:(NSScreen *)screen root:(NSDictionary *)root key:(NSString *)key interactive:(BOOL)interactive{
+ NSString *prefix=[key stringByAppendingString:@"/"];NSMutableSet *keep=[NSMutableSet set];
+ // Update existing panels in place: the original view retains mouse capture
+ // while the split and its descendant dividers move.
+ for(NSDictionary *entry in SZDividers(root,screen.visibleFrame,screen.backingScaleFactor)){
+  NSString *identifier=entry[@"id"],*panelKey=[prefix stringByAppendingString:identifier];
+  [keep addObject:panelKey];NSRect frame=[entry[@"rect"] rectValue];
+  NSPanel *p=self.panels[panelKey];SZDividerView *v=(SZDividerView *)p.contentView;
+  BOOL created=p==nil;
+  if(created){
+   p=[[NSPanel alloc]initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+   p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel;
+   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
+   v=[[SZDividerView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(frame),NSHeight(frame))];v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+   v.displayKey=key;v.dividerID=identifier;p.contentView=v;self.panels[panelKey]=p;
+  }
+  v.horizontal=[entry[@"horizontal"] boolValue];v.interactive=interactive;v.scale=screen.backingScaleFactor;v.gesture=self.dividerGesture;
+  if(!interactive)v.hovered=NO;p.ignoresMouseEvents=!interactive;
+  if(!NSEqualRects(p.frame,frame))[p setFrame:frame display:YES];
+  if(created){[p invalidateCursorRectsForView:v];[p orderFrontRegardless];}
+  v.needsDisplay=YES;
+ }
+ for(NSString *k in self.panels.allKeys)if([k hasPrefix:prefix]&&![keep containsObject:k]){[self.panels[k] orderOut:nil];[self.panels removeObjectForKey:k];}
 }
 - (void)showPreview:(NSRect)rect{
  if(self.preview&&NSEqualRects(self.preview.frame,rect))return;
@@ -53,5 +96,5 @@
  [self.preview setFrame:rect display:YES];[self.preview orderFrontRegardless];
 }
 - (void)hidePreview{[self.preview orderOut:nil];self.preview=nil;}
-- (void)clear{[self hidePreview];for(NSPanel *p in self.panels)[p orderOut:nil];[self.panels removeAllObjects];}
+- (void)clear{[self hidePreview];for(NSPanel *p in self.panels.allValues)[p orderOut:nil];[self.panels removeAllObjects];}
 @end
