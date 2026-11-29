@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <unistd.h>
+#import <math.h>
 #import "../Layout/SZLayout.h"
 #import "../Overlay/SZOverlay.h"
 #import "../Window/SZWindowManager.h"
@@ -224,11 +225,11 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
    return NULL;
   }
  }
+ if(type==kCGEventLeftMouseDragged){self.zoomPrepareToken++;self.preparedZoom=nil;return event;}
  if(type!=kCGEventLeftMouseDown)return event;
  if(!self.permissionGranted||self.paused||self.sleeping||self.layoutEditing||!self.zones.count)return event;
  NSString *action=[NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
- if(action.length&&![action caseInsensitiveCompare:@"Minimize"])return event;
- if(action.length&&![action caseInsensitiveCompare:@"None"])return event;
+ if(action.length&&([action caseInsensitiveCompare:@"Minimize"]==NSOrderedSame||[action caseInsensitiveCompare:@"None"]==NSOrderedSame))return event;
  // Respect modified clicks (including Option) and leave controls/document text alone.
  CGEventFlags flags=CGEventGetFlags(event);
  if(flags&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift))return event;
@@ -349,7 +350,7 @@ static CGEventRef SZZoomTapCallback(CGEventTapProxy proxy,CGEventType type,CGEve
  NSMenuItem *autoItem=[self add:menu title:@"拖入分区自动绑定" action:@selector(toggleAutoSnap:) object:nil];autoItem.state=self.autoSnap?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *reassign=[self add:menu title:@"拖入其他分区自动换区" action:@selector(toggleAutoReassign:) object:nil];reassign.state=self.autoReassign?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;
- if(self.permissionGranted&&!self.zoomTap){NSMenuItem *warning=[self add:menu title:@"分区双击拦截不可用（仅事后约束）" action:nil object:nil];warning.enabled=NO;}
+ if(self.permissionGranted){BOOL active=self.zoomTap&&CGEventTapIsEnabled(self.zoomTap);NSMenuItem *zoomStatus=[self add:menu title:active?@"分区双击控制：已启用":@"分区双击拦截不可用（仅事后约束）" action:nil object:nil];zoomStatus.enabled=NO;}
  if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
  [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil];

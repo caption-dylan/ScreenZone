@@ -94,8 +94,9 @@ static AXUIElementRef titlebarWindowAt(NSPoint point,pid_t pid){
  BOOL window=role&&CFEqual(role,kAXWindowRole);
  BOOL title=role&&CFEqual(role,CFSTR("AXTitleBar"));
  BOOL toolbar=role&&CFEqual(role,kAXToolbarRole);
+ BOOL text=role&&CFEqual(role,kAXStaticTextRole);
  if(role)CFRelease(role);
- if(!window&&!title&&!toolbar){CFRelease(hit);return NULL;}
+ if(!window&&!title&&!toolbar&&!text){CFRelease(hit);return NULL;}
  AXUIElementRef candidate=NULL;
  if(window)candidate=(AXUIElementRef)CFRetain(hit);
  else{
@@ -103,12 +104,21 @@ static AXUIElementRef titlebarWindowAt(NSPoint point,pid_t pid){
   if(value&&CFGetTypeID(value)==AXUIElementGetTypeID())candidate=(AXUIElementRef)value;
   else if(value)CFRelease(value);
  }
- CFRelease(hit);
- if(!candidate)return NULL;
+ if(!candidate){CFRelease(hit);return NULL;}
  AXUIElementSetMessagingTimeout(candidate,.06);
  SZRect r;
  BOOL good=frame(candidate,&r)&&SZPointInZone(r,point.x,point.y)
   &&point.x-r.x>=76&&point.y-r.y<=(title?52:toolbar?36:30);
+ // Native titles can be exposed as static text. Accept only the exact window
+ // title, not arbitrary labels or document text in a unified toolbar.
+ if(good&&text){
+  CFTypeRef label=attr(hit,kAXValueAttribute);
+  if(!label)label=attr(hit,kAXTitleAttribute);
+  CFTypeRef name=attr(candidate,kAXTitleAttribute);
+  good=label&&name&&CFGetTypeID(label)==CFStringGetTypeID()&&CFGetTypeID(name)==CFStringGetTypeID()&&CFStringGetLength((CFStringRef)name)>0&&CFEqual(label,name);
+  if(label)CFRelease(label);if(name)CFRelease(name);
+ }
+ CFRelease(hit);
  if(!good){CFRelease(candidate);return NULL;}
  return candidate;
 }
