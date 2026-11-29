@@ -20,15 +20,17 @@ major="${XCODE_VERSION_MAJOR:-}"
 if [[ -z "$major" ]]; then
     major="$(xcodebuild -version | awk '/^Xcode / {split($2,a,"."); print a[1]*100}')"
 fi
-mode="${SCREENZONE_ICON_MODE:-auto}"
+host_major="$(sw_vers -productVersion | awk -F. '{print $1}')"
+requested_mode="${SCREENZONE_ICON_MODE:-auto}"
+mode="$requested_mode"
 case "$mode" in
-    auto) if [[ "$major" -ge 2600 ]]; then mode=modern; else mode=legacy; fi ;;
+    auto) if [[ "$major" -ge 2600 && "$host_major" -ge 26 ]]; then mode=modern; else mode=legacy; fi ;;
     modern|legacy) ;;
     *) echo "Invalid SCREENZONE_ICON_MODE: $mode" >&2; exit 2 ;;
 esac
 mkdir -p "$work/compiled"
 if [[ "$mode" == modern ]]; then
-    [[ "$major" -ge 2600 ]] || { echo "Modern app icon requires Xcode 26+" >&2; exit 1; }
+    [[ "$major" -ge 2600 && "$host_major" -ge 26 ]] || { echo "Modern app icon requires macOS 26+ and Xcode 26+; use legacy mode on older build hosts" >&2; exit 1; }
     document="$work/AppIcon.icon"
     if [[ -d "$root/AppIcons/AppIcon.icon" ]]; then
         ditto "$root/AppIcons/AppIcon.icon" "$document"
@@ -52,14 +54,23 @@ if [[ "$mode" == modern ]]; then
 }
 JSON
     fi
-    xcrun actool "$document" --app-icon AppIcon --compile "$work/compiled" \
+    if ! xcrun actool "$document" --app-icon AppIcon --compile "$work/compiled" \
         --output-partial-info-plist "$work/icon-info.plist" \
-        --minimum-deployment-target "${MACOSX_DEPLOYMENT_TARGET:-13.0}" --platform macosx --target-device mac
-    [[ -s "$work/compiled/Assets.car" && -s "$work/compiled/AppIcon.icns" ]] || {
-        echo "actool did not generate both modern Assets.car and compatible AppIcon.icns" >&2; exit 1;
-    }
-else
-    # Older Xcode cannot compile .icon documents. Clip the source to a
+        --minimum-deployment-target "${MACOSX_DEPLOYMENT_TARGET:-13.0}" --platform macosx --target-device mac \
+        || [[ ! -s "$work/compiled/Assets.car" ]]; then
+        if [[ "$requested_mode" == modern ]]; then
+            echo "Modern icon compilation failed; explicit modern mode cannot fall back" >&2; exit 1
+        fi
+        echo "warning: modern icon compilation failed on this host; using transparent rounded ICNS fallback" >&2
+        mode=legacy
+        rm -rf "$work/compiled"
+        mkdir -p "$work/compiled"
+    fi
+fi
+
+# Always generate our own high-resolution compatible icon. This keeps the
+# old-system shape predictable even when actool emits a lower-resolution fallback.
+    # Clip the source to a
     # transparent rounded square at native resolution and create all icon sizes.
     xcrun swift "$root/Scripts/render-legacy-icon.swift" "$source" "$work/rounded.png"
     iconset="$work/AppIcon.iconset"
@@ -71,7 +82,6 @@ else
     done
     iconutil -c icns "$iconset" -o "$work/compiled/AppIcon.icns"
     [[ -s "$work/compiled/AppIcon.icns" ]] || { echo "Legacy icon generation failed" >&2; exit 1; }
-fi
 
 # Replace resources only after successful compilation. This removes stale
 # modern assets when rebuilding with an older toolchain or testing legacy mode.

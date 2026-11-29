@@ -11,29 +11,41 @@ jobs:
       - uses: actions/checkout@v4
       - run: cc -std=c11 -Wall -Wextra -Werror Tests/geometry.c Sources/Core/SZGeometry.c -lm -o /tmp/sz-geometry && /tmp/sz-geometry
   macos:
+    name: macOS 15 legacy package
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Validate legacy icon generation
+      - name: Build with legacy icon
+        env:
+          SCREENZONE_ICON_MODE: legacy
         run: |
-          mkdir -p Dist/.legacy-icon-check
-          SCREENZONE_ICON_MODE=legacy bash Scripts/prepare-icons.sh Dist/.legacy-icon-check
-          test -s Dist/.legacy-icon-check/AppIcon.icns
-          iconutil -c iconset Dist/.legacy-icon-check/AppIcon.icns -o Dist/.legacy-icon-check/AppIcon.iconset
-          test -s Dist/.legacy-icon-check/AppIcon.iconset/icon_512x512@2x.png
-      - name: Build package (prefer Xcode 26+ if installed)
-        run: |
-          for candidate in /Applications/Xcode_26*.app; do
-            if [[ -d "$candidate" ]]; then
-              export DEVELOPER_DIR="$candidate/Contents/Developer"
-            fi
-          done
+          sw_vers
           xcodebuild -version
           bash Scripts/package.sh
-          if [[ "$(xcodebuild -version | awk '/^Xcode / {split($2,a,"."); print a[1]}')" -ge 26 ]]; then
-            test -s Dist/ScreenZone.app/Contents/Resources/Assets.car
-          fi
+          test -s Dist/ScreenZone.app/Contents/Resources/AppIcon.icns
+          test ! -e Dist/ScreenZone.app/Contents/Resources/Assets.car
+          mkdir -p Dist/.legacy-icon-check
+          iconutil -c iconset Dist/ScreenZone.app/Contents/Resources/AppIcon.icns -o Dist/.legacy-icon-check/AppIcon.iconset
+          test -s Dist/.legacy-icon-check/AppIcon.iconset/icon_512x512@2x.png
       - uses: actions/upload-artifact@v4
         with:
-          name: ScreenZone-unsigned-test-dmg
+          name: ScreenZone-legacy-test-dmg
+          path: Dist/ScreenZone.dmg
+  modern:
+    name: macOS 26 modern package
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with modern icon (strict)
+        env:
+          SCREENZONE_ICON_MODE: modern
+        run: |
+          sw_vers
+          xcodebuild -version
+          bash Scripts/package.sh
+          test -s Dist/ScreenZone.app/Contents/Resources/Assets.car
+          test -s Dist/ScreenZone.app/Contents/Resources/AppIcon.icns
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScreenZone-modern-test-dmg
           path: Dist/ScreenZone.dmg

@@ -13,7 +13,7 @@ DMG: `bash Scripts/package.sh`。也可以直接打开 ScreenZone.xcodeproj。�
 
 ### 应用图标
 
-唯一图稿来源是 `AppIcons/ScreenZone_AppIcon_1024.png`（SVG 保留作为设计源）。Xcode 构建阶段自动调用 `Scripts/prepare-icons.sh`，直接从该目录生成图标；无需手工复制到 Resources。Xcode 26+ 编译临时 Icon Composer 文档，输出现代 `Assets.car` 和兼容 `AppIcon.icns`；如将来提供 `AppIcons/AppIcon.icon` 则优先使用它。当前 PNG 为单层满幅图稿，不声称包含独立的 Liquid Glass 前景层。较旧 Xcode 使用原生 Swift/CoreGraphics 生成透明圆角兼容图标，圆角内图稿铺满，无白色底或白边；透明光学留边为 macOS 图标标准尺寸。生成文件及临时资源均在 Dist 或 Xcode 构建产品内，不修改 AppIcons。签名后再打包 DMG。可使用 `SCREENZONE_ICON_MODE=legacy` 仅验证旧版图标管线。
+唯一图稿来源是 `AppIcons/ScreenZone_AppIcon_1024.png`（SVG 保留作为设计源）。Xcode 构建阶段自动调用 `Scripts/prepare-icons.sh`，直接从该目录生成图标；无需手工复制到 Resources。macOS 26+ 构建主机配合 Xcode 26+ 编译临时 Icon Composer 文档，输出现代 `Assets.car`，同时生成独立高分辨率兼容 `AppIcon.icns`；如将来提供 `AppIcons/AppIcon.icon` 则优先使用它。当前 PNG 为单层满幅图稿，不声称包含独立的 Liquid Glass 前景层。较旧 macOS 构建主机或 Xcode 使用原生 Swift/CoreGraphics 生成透明圆角兼容图标，圆角内图稿铺满，无白色底或白边；透明光学留边为 macOS 图标标准尺寸。生成文件及临时资源均在 Dist 或 Xcode 构建产品内，不修改 AppIcons。签名后再打包 DMG。默认 auto 模式在旧构建主机上直接使用 ICNS；若新版编译失败，明确告警并退回 ICNS。`SCREENZONE_ICON_MODE=modern` 强制现代资源（失败即停止），`SCREENZONE_ICON_MODE=legacy` 强制兼容资源。CI 分别在 macOS 15 和 macOS 26 上严格验证两个打包路径。发布双系统兼容的完整现代版本请使用 macOS 26 Runner 的产物。
 
 ## 使用
 
