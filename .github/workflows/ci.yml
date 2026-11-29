@@ -1,0 +1,21 @@
+name: Build and geometry checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cc -std=c11 -Wall -Wextra -Werror Tests/geometry.c Sources/Core/SZGeometry.c -lm -o /tmp/sz-geometry && /tmp/sz-geometry
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash Scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScreenZone-unsigned-test-dmg
+          path: Dist/ScreenZone.dmg

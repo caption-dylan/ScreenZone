@@ -1,3 +1,26 @@
 # ScreenZone
 
-Native Objective-C macOS screen zoning and window constraint manager.
+原生 Objective-C / AppKit macOS 屏幕分区工具，性能优先，无第三方依赖。开发基线见 [需求与技术设计](Docs/Design.md)。
+
+## 构建与运行
+
+macOS 13+，安装 Xcode，运行：
+```sh
+bash Scripts/build.sh
+open Dist/ScreenZone.app
+```
+DMG: `bash Scripts/package.sh`。也可以直接打开 ScreenZone.xcodeproj。正式发布需要 Developer ID；提供 SIGN_IDENTITY 和 NOTARY_PROFILE 后执行打包脚本。默认测试构建采用 ad-hoc 签名，不是公证发行版。
+
+## 使用
+
+菜单栏 → 选择显示器及预设/编辑分区 → 授权辅助功能 → 激活目标 App → 菜单栏“将当前窗口放入区域”。区域内自由缩小；收到 AX 移动/缩放通知后检查并纠正。区域最大化、解绑、暂停、隐藏分割线均通过菜单。默认没有启用布局，编辑保存后生效。
+
+## 当前阶段与限制
+
+本分支是阶段 0/1 的首轮实现，不代表完成设计文档或实机验收。仅普通支持 AX 读写及通知的窗口；只对前台焦点窗口主动纠正，避免不可靠的 Space 识别；不能提供 WindowServer 级硬边界。无自动拖放、Option 换区、可视拖线、规则、快捷键、登录启动、多命名布局、完整偏好/导入导出。初版只保存每屏活动树，JSON 格式暂与设计示例不同；不支持自动备份恢复。暂用全局串行 AX 队列、主 RunLoop 的 AX 通知源，未实现每 PID 隔离、完整重试及代际取消、全屏/Space 检测与拔插状态机。所有功能及性能须在真实 Mac 验证；CI 仅编译、纯几何测试和打包。
+
+## 测试
+
+`cc -std=c11 -Wall -Wextra -Werror Tests/geometry.c Sources/Core/SZGeometry.c -lm -o /tmp/sz-test && /tmp/sz-test`
+
+见 [实机验收清单](Docs/Validation.md)。不要求屏幕录制、网络、管理员权限或关闭 SIP。

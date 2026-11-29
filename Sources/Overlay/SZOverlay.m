@@ -1,0 +1,34 @@
+#import "SZOverlay.h"
+@interface SZLineView:NSView
+@property NSArray<NSValue *> *rects;
+@property CGFloat scale;
+@end
+@implementation SZLineView
+- (void)drawRect:(NSRect)dirty{
+ BOOL dark=[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]]==NSAppearanceNameDarkAqua;
+ NSColor *color=dark?[NSColor.whiteColor colorWithAlphaComponent:.12]:[NSColor.blackColor colorWithAlphaComponent:.10];[color setFill];
+ CGFloat pixel=1/MAX(1,self.scale);
+ // Draw only internal edges on the gap centerline; deduplicate shared segments by using right/bottom edges.
+ for(NSValue *value in self.rects){NSRect r=value.rectValue;
+ if(NSMaxX(r)<NSWidth(self.bounds)-.5){CGFloat x=floor((NSMaxX(r)+1)*self.scale)/self.scale;NSRectFill(NSMakeRect(x,NSMinY(r),pixel,NSHeight(r)));}
+ if(NSMinY(r)>.5){CGFloat y=floor((NSMinY(r)-1)*self.scale)/self.scale;NSRectFill(NSMakeRect(NSMinX(r),y,NSWidth(r),pixel));}
+ }
+}
+- (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
+@end
+@interface SZOverlay ()
+@property NSMutableArray<NSPanel *> *panels;
+@end
+@implementation SZOverlay
+- (instancetype)init{if((self=[super init]))_panels=[NSMutableArray array];return self;}
+- (void)showScreen:(NSScreen *)screen zones:(NSDictionary *)zones{
+ if(zones.count<2)return;NSRect f=screen.visibleFrame;
+ NSPanel *p=[[NSPanel alloc]initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+ p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.ignoresMouseEvents=YES;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel;
+ p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
+ SZLineView *v=[[SZLineView alloc]initWithFrame:NSMakeRect(0,0,f.size.width,f.size.height)];v.scale=screen.backingScaleFactor;NSMutableArray *rs=[NSMutableArray array];
+ for(NSValue *value in zones.allValues){NSRect r=value.rectValue;r.origin.x-=f.origin.x;r.origin.y-=f.origin.y;[rs addObject:[NSValue valueWithRect:r]];}v.rects=rs;p.contentView=v;
+ [self.panels addObject:p];[p orderFrontRegardless];
+}
+- (void)clear{for(NSPanel *p in self.panels)[p orderOut:nil];[self.panels removeAllObjects];}
+@end
