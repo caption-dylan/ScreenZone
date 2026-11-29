@@ -22,7 +22,7 @@
 - (void)mouseExited:(NSEvent *)event{self.hovered=NO;if(!self.dragging)[NSCursor.arrowCursor set];self.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty{
  // A barely nonzero alpha strip is hit-testable; everything outside it is untouched.
- [[NSColor.blackColor colorWithAlphaComponent:.001] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
+ [[NSColor.blackColor colorWithAlphaComponent:.01] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
  BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
  CGFloat scale=MAX(1,self.scale);CGFloat pixel=1/scale;
  BOOL active=self.hovered||self.dragging;

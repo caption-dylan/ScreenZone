@@ -27,7 +27,7 @@ static BOOL ordinary(AXUIElementRef e){CFTypeRef role=attr(e,kAXRoleAttribute),s
 @property(nonatomic) pid_t pid;
 @property(nonatomic,copy) NSString *zone;
 @property(nonatomic) SZRect target,lastFrame,liveOriginal,liveZone,pendingLayoutFrame;
-@property(nonatomic) BOOL liveCaptured,liveChanged,liveFailed,liveAvailable,liveUnsupported,layoutPending;
+@property(nonatomic) BOOL liveCaptured,liveChanged,liveFailed,liveDeferred,liveAvailable,liveUnsupported,layoutPending;
 @property(nonatomic) BOOL available,scheduled,unsupported,pendingInteraction;
 @property(nonatomic) NSUInteger deferredChecks,retryCount;
 @property(nonatomic) NSUInteger generation;
@@ -296,7 +296,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   BOOL canWrite=!self.managementPaused&&AXIsProcessTrusted();
   NSArray *windows=canWrite?visibleWindowMetadata():@[];
   for(SZBinding *b in self.bindings.copy){
-   b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.liveChanged=NO;b.liveFailed=NO;
+   b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.liveChanged=NO;b.liveFailed=NO;b.liveDeferred=NO;
    b.liveZone=b.target;b.liveAvailable=b.available;b.liveUnsupported=b.unsupported;
    SZRect actual;
    b.liveCaptured=canWrite&&b.available&&readVisibleBinding(b,windows,&actual);
@@ -327,17 +327,17 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  for(SZBinding *b in self.bindings.copy){
   NSValue *value=zones[b.zone];if(!value||!b.liveAvailable)continue;
   SZRect target=convert(value.rectValue,top);
-  if(!b.liveChanged&&!b.liveFailed&&SZRectNear(b.liveZone,target,.5)){b.target=target;continue;}
-  if(SZRectNear(b.target,target,.5)&&(!final||(!b.liveFailed&&b.liveCaptured)))continue;
+  if(!b.liveChanged&&!b.liveFailed&&!b.liveDeferred&&SZRectNear(b.liveZone,target,.5)){b.target=target;continue;}
+  if(SZRectNear(b.target,target,.5)&&!b.liveDeferred&&(!final||(!b.liveFailed&&b.liveCaptured)))continue;
   b.target=target;b.available=YES;
   if(!b.liveCaptured){if(final){b.pendingLayoutFrame=SZReflowWindow(b.lastFrame,b.liveZone,target);b.layoutPending=SZValid(b.pendingLayoutFrame);if(b.layoutPending)b.unsupported=NO;}continue;}
   if(b.liveFailed&&!final)continue;
   SZRect actual;
   if(!readVisibleBinding(b,windows,&actual)){
-   if(!final)b.liveFailed=YES;
+   b.liveDeferred=YES;
    if(final){b.pendingLayoutFrame=SZReflowWindow(b.liveOriginal,b.liveZone,target);b.layoutPending=YES;b.liveFailed=NO;}continue;
   }
-  SZRect desired=SZReflowWindow(b.liveOriginal,b.liveZone,target);
+  b.liveDeferred=NO;SZRect desired=SZReflowWindow(b.liveOriginal,b.liveZone,target);
   if(SZRectNear(actual,desired,1)){b.lastFrame=actual;b.liveFailed=NO;b.layoutPending=NO;b.unsupported=NO;continue;}
   b.liveChanged=YES;
   SZRect result;
@@ -362,7 +362,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
      else{b.pendingLayoutFrame=b.liveOriginal;b.layoutPending=YES;[self message:@"部分窗口暂不能恢复，重新激活窗口后将尝试恢复"];}
     }
    }else if(b.liveFailed){b.unsupported=YES;b.layoutPending=NO;}
-   b.liveCaptured=NO;b.liveChanged=NO;b.liveFailed=NO;b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;
+   b.liveCaptured=NO;b.liveChanged=NO;b.liveFailed=NO;b.liveDeferred=NO;b.generation++;b.scheduled=NO;b.pendingInteraction=NO;b.retryCount=0;b.deferredChecks=0;
   }
   self.liveActive=NO;
  });
