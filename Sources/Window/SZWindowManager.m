@@ -111,7 +111,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic,strong) dispatch_queue_t queue;
 @property(nonatomic,strong) NSMutableArray<SZBinding *> *bindings;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,SZPIDObserver *> *observers;
-@property(nonatomic) BOOL managementPaused,liveActive,automaticReassignment;
+@property(nonatomic) BOOL managementPaused,liveActive,automaticReassignment,maximizeNewPlacement;
 @property(nonatomic) NSUInteger liveToken;
 @property(nonatomic,strong) NSDictionary *pendingLiveRequest;
 @property(nonatomic) BOOL liveDrainScheduled;
@@ -130,7 +130,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 static void callback(AXObserverRef o,AXUIElementRef e,CFStringRef n,void *context){SZWindowManager *manager=(__bridge SZWindowManager *)context;[manager event:e destroyed:CFEqual(n,kAXUIElementDestroyedNotification)];}
 static const CFStringRef *notifications(void){static const CFStringRef values[]={CFSTR("AXMoved"),CFSTR("AXResized"),CFSTR("AXUIElementDestroyed"),CFSTR("AXWindowMiniaturized"),CFSTR("AXWindowDeminiaturized")};return values;}
 @implementation SZWindowManager
-- (instancetype)init{if((self=[super init])){_queue=dispatch_queue_create("ScreenZone.AX",DISPATCH_QUEUE_SERIAL);_bindings=[NSMutableArray array];_observers=[NSMutableDictionary dictionary];_automaticReassignment=YES;}return self;}
+- (instancetype)init{if((self=[super init])){_queue=dispatch_queue_create("ScreenZone.AX",DISPATCH_QUEUE_SERIAL);_bindings=[NSMutableArray array];_observers=[NSMutableDictionary dictionary];_automaticReassignment=YES;_maximizeNewPlacement=YES;}return self;}
 - (void)message:(NSString *)s{dispatch_async(dispatch_get_main_queue(),^{if(self.report)self.report(s);});}
 - (SZBinding *)binding:(AXUIElementRef)e{for(SZBinding *b in self.bindings)if(CFEqual(b.element,e))return b;return nil;}
 - (void)remove:(SZBinding *)b{b.generation++;SZPIDObserver *o=self.observers[@(b.pid)];if(o)for(int i=0;i<5;i++)AXObserverRemoveNotification(o.observer,b.element,notifications()[i]);[self.bindings removeObjectIdenticalTo:b];BOOL used=NO;for(SZBinding *x in self.bindings)if(x.pid==b.pid)used=YES;if(!used)[self.observers removeObjectForKey:@(b.pid)];}
@@ -179,6 +179,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 }
 - (void)finishMouseInteraction{dispatch_async(self.queue,^{[self completePendingInteraction];});}
 - (void)setAutoReassign:(BOOL)enabled{dispatch_async(self.queue,^{self.automaticReassignment=enabled;});}
+- (void)setMaximizeOnPlacement:(BOOL)enabled{dispatch_async(self.queue,^{self.maximizeNewPlacement=enabled;});}
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token{
  dispatch_async(self.queue,^{
   self.drag=nil;
@@ -273,12 +274,15 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target{
  if(self.managementPaused||self.liveActive||![self authorized])return;
  SZRect original,actual;if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){[self message:@"窗口不可移动或不可调整尺寸"];return;}
+ // The placement frame may be smaller than the zone. Keep the zone as the
+ // binding's constraint rectangle so future free resizing and reflow still work.
+ SZRect desired=SZPlacementForZone(original,target,self.maximizeNewPlacement);
  SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=(AXUIElementRef)CFRetain(e);b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
  if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.layoutPending=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
- if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){SZRect now;if(frame(e,&now))apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:@"换区失败，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
+ if(!apply(e,original,desired)||!frame(e,&actual)||!SZContains(target,actual,1)){SZRect now;if(frame(e,&now))apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:@"换区失败，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
  [self.bindings addObject:b];
  if(![self observe:b]){[self remove:b];[self message:@"窗口缺少必要的 AX 通知，未绑定"];return;}
- if(!apply(e,original,target)||!frame(e,&actual)||!SZContains(target,actual,1)){
+ if(!apply(e,original,desired)||!frame(e,&actual)||!SZContains(target,actual,1)){
  SZRect now;if(frame(e,&now))apply(e,now,original);[self remove:b];[self message:@"窗口不适配该区域，已尝试恢复原尺寸"];return;}
  b.lastFrame=actual;[self message:@"窗口已绑定"];
 

@@ -54,5 +54,18 @@ int main(void){
  assert(SZDropScore((SZRect){10,10,100,100},right,600,50,false)<0);
  assert(SZDropScore((SZRect){-800,0,600,300},(SZRect){-900,0,800,600},-550,30,false)>0);
  assert(SZPointInset(left,250,30)==30);
+ // Binding without maximize keeps the exact drop frame if it already fits.
+ SZRect placementZone={502,0,500,600};
+ SZRect small={540,70,280,220};
+ assert(SZRectNear(SZPlacementForZone(small,placementZone,false),small,0));
+ assert(SZRectNear(SZPlacementForZone(small,placementZone,true),placementZone,0));
+ // Move an overlapping window inside without changing its size.
+ assert(SZRectNear(SZPlacementForZone((SZRect){430,520,280,220},placementZone,false),(SZRect){502,380,280,220},0));
+ // Only dimensions exceeding the zone are reduced; never enlarge the other dimension.
+ assert(SZRectNear(SZPlacementForZone((SZRect){450,70,800,220},placementZone,false),(SZRect){502,70,500,220},0));
+ assert(SZRectNear(SZPlacementForZone((SZRect){540,-100,280,900},placementZone,false),(SZRect){540,0,280,600},0));
+ SZRect negativeZone={-900,-700,450,500};
+ assert(SZRectNear(SZPlacementForZone((SZRect){-950,-600,250,200},negativeZone,false),(SZRect){-900,-600,250,200},0));
+ assert(!SZValid(SZPlacementForZone((SZRect){0,0,0,20},placementZone,false)));
  return 0;
 }

@@ -20,5 +20,6 @@
 - (void)endDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token;
 - (void)cancelDrag;
 - (void)setAutoReassign:(BOOL)enabled;
+- (void)setMaximizeOnPlacement:(BOOL)enabled;
 - (void)removePID:(pid_t)pid;
 @end
