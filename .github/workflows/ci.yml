@@ -21,6 +21,12 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: AX queue setter regression
+        timeout-minutes: 2
+        run: |
+          clang -std=c11 -c Sources/Core/SZGeometry.c -o /tmp/sz-geometry.o
+          clang -fobjc-arc -fblocks -O2 Tests/window_manager.m Sources/Window/SZWindowManager.m /tmp/sz-geometry.o -framework AppKit -framework ApplicationServices -o /tmp/sz-window-manager
+          /tmp/sz-window-manager
       - name: Build with legacy icon
         env:
           SCREENZONE_ICON_MODE: legacy
@@ -42,6 +48,12 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: AX queue setter regression
+        timeout-minutes: 2
+        run: |
+          clang -std=c11 -c Sources/Core/SZGeometry.c -o /tmp/sz-geometry.o
+          clang -fobjc-arc -fblocks -O2 Tests/window_manager.m Sources/Window/SZWindowManager.m /tmp/sz-geometry.o -framework AppKit -framework ApplicationServices -o /tmp/sz-window-manager
+          /tmp/sz-window-manager
       - name: Build with modern icon (strict)
         env:
           SCREENZONE_ICON_MODE: modern
