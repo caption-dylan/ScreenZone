@@ -238,7 +238,9 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   }
  });
 }
-- (void)setAutoSnapEnabled:(BOOL)enabled{dispatch_async(self.queue,^{self.autoSnapEnabled=enabled;});}
+// This public setter also implements the property setter. Write the queue-owned
+// ivar directly: assigning self.autoSnapEnabled would enqueue itself forever.
+- (void)setAutoSnapEnabled:(BOOL)enabled{dispatch_async(self.queue,^{self->_autoSnapEnabled=enabled;});}
 - (NSString *)displayAt:(NSPoint)point{
  for(NSString *key in [self.displayFrames.allKeys sortedArrayUsingSelector:@selector(compare:)]){
   if(SZPointInZone(convert(self.displayFrames[key].rectValue,self.primaryTop),point.x,point.y))return key;
