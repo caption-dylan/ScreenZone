@@ -187,7 +187,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   if(granted){self.status=@"辅助功能已授权，窗口管理可用";[self.manager checkPID:self.lastPID];}
   else{self.status=@"辅助功能未授权";if(self.layoutEditing)[self cancelLayoutEditing];}
   self.item.button.toolTip=self.status;[self refreshMaximizeTargets];
- }else if(granted&&!self.mouseUpMonitor)[self installGlobalMouseMonitor];
+ }else if(granted&&!self.mouseUpMonitor){[self installGlobalMouseMonitor];if(self.mouseUpMonitor)[self refreshMaximizeTargets];}
  if(granted&&self.permissionTimer){[self.permissionTimer invalidate];self.permissionTimer=nil;}
 }
 - (void)permissionTick:(NSTimer *)timer{
