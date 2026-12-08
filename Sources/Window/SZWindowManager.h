@@ -15,7 +15,7 @@
 - (void)checkPID:(pid_t)pid;
 - (void)finishMouseInteraction;
 // Native title-bar Zoom may animate after the final AX notification.
-- (void)verifyNativeZoomPID:(pid_t)pid;
+- (void)verifyNativeZoomToken:(NSUInteger)token;
 - (void)cancelZoomVerification;
 // Points use global AX/Quartz coordinates (primary display top-left).
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token;

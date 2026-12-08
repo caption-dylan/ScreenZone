@@ -26,7 +26,12 @@ int main(void){
   if(!expectState(manager,queue,NO))return 1;
   [manager setAutoSnapEnabled:YES];
   if(!expectState(manager,queue,YES))return 1;
-  puts("Auto snap queue/state regression passed");
+  // A double-click without a captured window must never start zoom probes.
+  [manager verifyNativeZoomToken:123];
+  dispatch_sync(queue, ^{
+   if([manager valueForKey:@"zoomBinding"]||[[manager valueForKey:@"gestureToken"] unsignedIntegerValue]!=0)abort();
+  });
+  puts("Auto snap queue/state and unmatched zoom regression passed");
  }
  return 0;
 }
