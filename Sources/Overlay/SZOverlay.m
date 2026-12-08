@@ -9,11 +9,13 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  CGFloat thickness=horizontal?NSHeight(r):NSWidth(r);
  return thickness<=10&&NSContainsRect(NSInsetRect(visible,-.5,-.5),r);
 }
+// All overlay panels, including the full-zone preview, must remain non-key.
 @interface SZDividerPanel:NSPanel
 @end
 @implementation SZDividerPanel
 - (BOOL)canBecomeKeyWindow{return NO;}
 - (BOOL)canBecomeMainWindow{return NO;}
+- (BOOL)becomesKeyOnlyIfNeeded{return YES;}
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen{return frame;}
 @end
 @interface SZDividerView:NSView
@@ -178,8 +180,8 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  SZPreviewView *existing=(SZPreviewView *)self.preview.contentView;
  if(self.preview&&NSEqualRects(self.preview.frame,rect)&&existing.maximize==maximize)return;
  if(!self.preview){
-  NSPanel *p=[[NSPanel alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-  p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.ignoresMouseEvents=YES;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+1;
+  NSPanel *p=[[SZDividerPanel alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+  p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.ignoresMouseEvents=YES;p.hidesOnDeactivate=NO;p.movable=NO;p.movableByWindowBackground=NO;p.level=NSFloatingWindowLevel+1;
   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
   SZPreviewView *view=[[SZPreviewView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(rect),NSHeight(rect))];view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;p.contentView=view;self.preview=p;
  }

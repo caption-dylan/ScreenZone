@@ -221,13 +221,19 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 }
 - (void)finishMouseInteraction{dispatch_async(self.queue,^{[self completePendingInteraction];});}
 - (void)cancelZoomVerification{dispatch_async(self.queue,^{self.zoomEpoch++;self.zoomBinding=nil;});}
-- (void)verifyNativeZoomPID:(pid_t)pid{
+- (void)verifyNativeZoomToken:(NSUInteger)token{
  dispatch_async(self.queue,^{
-  self.zoomEpoch++;self.zoomBinding=nil;self.drag=nil;[self completePendingInteraction];
-  if(self.managementPaused||self.liveActive||!self.bindings.count||![self authorized])return;
-  AXUIElementRef current=focused(pid);if(!current)return;
-  SZBinding *b=[self binding:current];CFRelease(current);
+  SZDragSession *drag=self.drag;
+  self.zoomEpoch++;self.zoomBinding=nil;self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;[self completePendingInteraction];
+  // Do not infer native Zoom from an arbitrary double-click in the app.
+  if(!drag||drag.token!=token||!drag.titlebarStart||self.managementPaused||self.liveActive||!self.bindings.count||![self authorized])return;
+  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:drag.pid];
+  if(!app.active||app.hidden||app.terminated)return;
+  AXUIElementRef current=focused(drag.pid);BOOL same=current&&CFEqual(current,drag.element);if(current)CFRelease(current);
+  if(!same)return;
+  SZBinding *b=[self binding:drag.element];
   if(!b||!b.available)return;
+  SZRect before=drag.initial;NSTimeInterval started=NSProcessInfo.processInfo.systemUptime;
   // A fresh explicit gesture may recover a temporarily suspended binding.
   b.unsupported=NO;b.retryCount=0;b.generation++;b.scheduled=NO;b.pendingInteraction=NO;
   self.zoomBinding=b;NSUInteger epoch=self.zoomEpoch;
@@ -237,6 +243,13 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)delays[i]*NSEC_PER_MSEC),self.queue,^{
     if(epoch!=self.zoomEpoch||self.zoomBinding!=b)return;
     if(self.managementPaused||self.liveActive||![self.bindings containsObject:b]){self.zoomEpoch++;self.zoomBinding=nil;return;}
+    // Real native zoom changes window size. Text selection, toolbar clicks,
+    // and a double-click with no geometry change must not cause AX writes.
+    if(CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventKeyDown)<NSProcessInfo.processInfo.systemUptime-started){self.zoomEpoch++;self.zoomBinding=nil;return;}
+    SZRect actual;
+    if(!frame(b.element,&actual)||(fabs(actual.w-before.w)<=3&&fabs(actual.h-before.h)<=3)){
+     if(final)self.zoomBinding=nil;return;
+    }
     self.zoomFinalProbe=final;
     [self enforce:b maximize:NO];
     self.zoomFinalProbe=NO;
@@ -450,8 +463,11 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (void)verifyCornerPlacement:(SZBinding *)b{
  // One finite read-back after native edge tiling settles, never idle polling.
  NSUInteger generation=b.generation,epoch=self.zoomEpoch;
+ NSTimeInterval started=NSProcessInfo.processInfo.systemUptime;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),self.queue,^{
   if(generation!=b.generation||epoch!=self.zoomEpoch||self.gestureToken||self.managementPaused||self.liveActive||![self.bindings containsObject:b]||!AXIsProcessTrusted()||CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))return;
+  // If the user has resumed typing, never perform a late maximize retry.
+  if(CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventKeyDown)<NSProcessInfo.processInfo.systemUptime-started)return;
   NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:b.pid];
   if(!app.active||app.hidden||app.terminated)return;
   AXUIElementRef current=focused(b.pid);BOOL same=current&&CFEqual(current,b.element);if(current)CFRelease(current);
