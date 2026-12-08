@@ -202,7 +202,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.permissionTimer.tolerance=.2;[NSRunLoop.mainRunLoop addTimer:self.permissionTimer forMode:NSRunLoopCommonModes];
 }
 - (void)refreshMaximizeTargets{
- if(self.autoSnap&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
+ if(self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
  else [self.overlay hideMaximizeTargets];
 }
 - (void)cancelTracking{
@@ -280,7 +280,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  NSInteger index=1;for(NSString *k in keys){NSRect r=self.zones[k].rectValue;NSMenuItem *i=[self add:target title:[NSString stringWithFormat:@"区域 %ld · %.0f × %.0f pt · (%.0f, %.0f)",(long)index++,r.size.width,r.size.height,r.origin.x,r.origin.y] action:@selector(assign:) object:k];i.enabled=!self.paused&&self.permissionGranted;}
  [self add:menu title:@"区域最大化" action:@selector(maximize:) object:nil].enabled=self.permissionGranted&&!self.paused;
  [self add:menu title:@"解除当前窗口绑定" action:@selector(unbind:) object:nil].enabled=self.permissionGranted;
- NSMenuItem *autoItem=[self add:menu title:@"拖入分区自动绑定" action:@selector(toggleAutoSnap:) object:nil];autoItem.state=self.autoSnap?NSControlStateValueOn:NSControlStateValueOff;
+ NSMenuItem *autoItem=[self add:menu title:@"拖入分区自动绑定" action:@selector(toggleAutoSnap:) object:nil];autoItem.state=self.autoSnap?NSControlStateValueOn:NSControlStateValueOff;autoItem.toolTip=@"仅控制普通区域自动绑定；左上角是独立的最大化落点";
  NSMenuItem *reassign=[self add:menu title:@"拖入其他分区自动换区" action:@selector(toggleAutoReassign:) object:nil];reassign.state=self.autoReassign?NSControlStateValueOn:NSControlStateValueOff;
  NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;fill.toolTip=@"仅控制普通落点；左上角固定区域始终最大化";
  if(self.permissionGranted){NSMenuItem *zoomStatus=[self add:menu title:@"分区双击控制：安全监听模式" action:nil object:nil];zoomStatus.enabled=NO;}

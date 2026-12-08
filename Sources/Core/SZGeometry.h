@@ -23,6 +23,8 @@ bool SZPointInZone(SZRect zone,double x,double y);
 SZRect SZMaximizeTarget(SZRect zone);
 bool SZPointInMaximizeTarget(SZRect zone,double x,double y);
 bool SZAcceptDrop(bool bound,bool sameZone,bool cross,bool autoReassign,bool option,bool corner);
+bool SZAcceptAutomaticDrop(bool autoSnap,bool bound,bool sameZone,bool cross,bool autoReassign,bool option,bool corner);
+bool SZCornerMoveConfirmed(SZRect start,SZRect current,double dx,double dy,bool titlebarStart,bool confirmed);
 // Cross-display moves may include native changes to the window's size.
 bool SZIsCrossDisplayMove(SZRect start,SZRect current,SZRect source,SZRect destination,double startX,double startY,double endX,double endY);
 double SZIntersectionArea(SZRect a,SZRect b);

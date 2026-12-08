@@ -67,11 +67,11 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 - (void)drawRect:(NSRect)dirty{
  NSRect r=NSInsetRect(self.bounds,.75,.75);
  NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
- BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
- NSColor *blue=NSColor.systemBlueColor;
- // A distinct blue drop target remains visible regardless of the normal placement preference.
- [[blue colorWithAlphaComponent:self.active?.72:(dark?.34:.28)] setFill];[outline fill];
- [[blue colorWithAlphaComponent:self.active?1:.70] setStroke];outline.lineWidth=self.active?1.5:1;[outline stroke];
+ // Warm amber at rest; vivid green on a confirmed drop. Distinct from the
+ // ordinary blue/accent preview on both dark and light window backgrounds.
+ NSColor *color=self.active?[NSColor colorWithSRGBRed:.06 green:.68 blue:.32 alpha:1]:[NSColor colorWithSRGBRed:.93 green:.47 blue:.04 alpha:1];
+ [[color colorWithAlphaComponent:self.active?.98:.90] setFill];[outline fill];
+ [[NSColor.whiteColor colorWithAlphaComponent:self.active?1:.85] setStroke];outline.lineWidth=self.active?2:1.25;[outline stroke];
  CGFloat x=NSMidX(r),y=NSMidY(r);
  NSBezierPath *glyph=[NSBezierPath bezierPath];
  [glyph moveToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];

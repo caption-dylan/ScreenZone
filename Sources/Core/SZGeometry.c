@@ -120,6 +120,15 @@ bool SZAcceptDrop(bool bound,bool sameZone,bool cross,bool autoReassign,bool opt
  if(corner)return true;
  return !sameZone&&(!bound||cross||autoReassign||option);
 }
+bool SZAcceptAutomaticDrop(bool autoSnap,bool bound,bool sameZone,bool cross,bool autoReassign,bool option,bool corner){
+ return corner||(autoSnap&&SZAcceptDrop(bound,sameZone,cross,autoReassign,option,false));
+}
+bool SZCornerMoveConfirmed(SZRect start,SZRect current,double dx,double dy,bool titlebarStart,bool confirmed){
+ if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
+ if(SZIsWindowMove(start,current,dx,dy)||(titlebarStart&&SZIsTitlebarMove(start,current,dx,dy)))return true;
+ // Native edge tiling may change size after a real titlebar translation.
+ return titlebarStart&&confirmed&&hypot(dx,dy)>=8&&hypot(current.x-start.x,current.y-start.y)>=6;
+}
 bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy){
  if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
  // Actual translation must track the pointer and preserve size. Reject content drags and resizing.
