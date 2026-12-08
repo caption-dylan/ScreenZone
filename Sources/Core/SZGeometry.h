@@ -17,6 +17,10 @@ double SZConfirmedDropScore(SZRect window,SZRect zone,double x,double y,bool pre
 bool SZIsTitlebarMove(SZRect start,SZRect current,double dx,double dy);
 double SZDropScore(SZRect window,SZRect zone,double x,double y,bool previous);
 bool SZPointInZone(SZRect zone,double x,double y);
+// Top-right, in top-left (Quartz/AX) coordinates; never overlaps divider hit strips.
+SZRect SZMaximizeTarget(SZRect zone);
+bool SZPointInMaximizeTarget(SZRect zone,double x,double y);
+bool SZAcceptDrop(bool bound,bool sameZone,bool cross,bool autoReassign,bool option,bool corner);
 // Cross-display moves may include native changes to the window's size.
 bool SZIsCrossDisplayMove(SZRect start,SZRect current,SZRect source,SZRect destination,double startX,double startY,double endX,double endY);
 double SZIntersectionArea(SZRect a,SZRect b);
