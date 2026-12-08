@@ -147,7 +147,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 - (NSString *)displayAt:(NSPoint)point;
 - (NSString *)displayForZone:(NSString *)zone;
 - (BOOL)crossMove:(SZDragSession *)drag current:(SZRect)current point:(NSPoint)point;
-- (void)resolveDropFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start option:(BOOL)option;
+- (void)resolveDropFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start cornerZone:(NSString *)cornerZone option:(BOOL)option;
 @property(nonatomic) CGFloat primaryTop;
 @property(nonatomic) NSPoint gestureStart;
 @property(nonatomic) pid_t gesturePID;
@@ -155,9 +155,8 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic) BOOL crossReleasePending;
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize;
 - (void)completePendingInteraction;
-- (NSString *)cornerZoneAt:(NSPoint)point;
 - (void)verifyCornerPlacement:(SZBinding *)b;
-- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point option:(BOOL)option;
+- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
 - (void)enforce:(SZBinding *)b maximize:(BOOL)max;
 - (void)schedule:(SZBinding *)b delay:(NSUInteger)ms;
@@ -299,20 +298,14 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   SZDragSession *drag=[SZDragSession new];drag.element=element;drag.pid=actualPID;drag.initial=initial;drag.origin=point;drag.titlebarStart=point.y-initial.y<=fmin(70,initial.h);drag.token=token;drag.sourceDisplay=[self displayAt:point];self.drag=drag;
  });
 }
-- (NSString *)cornerZoneAt:(NSPoint)point{
- for(NSString *key in self.dragZones){
-  if(SZPointInMaximizeTarget(convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y))return key;
- }
- return nil;
-}
-- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point option:(BOOL)option{
+- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option{
  if(!drag||self.managementPaused||self.liveActive||!AXIsProcessTrusted())return nil;
  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:drag.pid];
  if(!app||app.terminated||app.hidden||!app.active||flag(drag.element,CFSTR("AXFullScreen"))||flag(drag.element,kAXMinimizedAttribute))return nil;
  SZRect current;if(!frame(drag.element,&current))return nil;
  double dx=point.x-drag.origin.x,dy=point.y-drag.origin.y;
  BOOL cross=[self crossMove:drag current:current point:point];drag.crossConfirmed=cross;
- NSString *cornerZone=[self cornerZoneAt:point];
+ if(cornerZone&&!self.dragZones[cornerZone])cornerZone=nil;
  BOOL cornerMove=cornerZone&&SZCornerMoveConfirmed(drag.initial,current,dx,dy,drag.titlebarStart,drag.movementConfirmed);
  if(SZIsWindowMove(drag.initial,current,dx,dy)||(drag.titlebarStart&&SZIsTitlebarMove(drag.initial,current,dx,dy)))drag.movementConfirmed=YES;
  // Explicit target wins, but still requires real window movement.
@@ -333,22 +326,21 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   if(score>bestScore){bestScore=score;best=key;}
  }
  if(!best)return nil;
- SZRect target=convert(self.dragZones[best].rectValue,self.primaryTop);
- BOOL corner=SZPointInMaximizeTarget(target,point.x,point.y);
+ BOOL corner=[best isEqualToString:cornerZone];
  if(!SZAcceptAutomaticDrop(self.autoSnapEnabled,binding!=nil,[binding.zone isEqual:best],cross,self.automaticReassignment,option,corner))return nil;
  // The existing zone is retained for in-zone movement. For a new zone,
  // exact pointer intent is sufficient after actual window motion is verified.
  // Do not demand overlap or a fixed inset: narrow edge zones need to work.
  return best;
 }
-- (void)sampleDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *))completion{
+- (void)sampleDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *))completion{
  dispatch_async(self.queue,^{
   NSString *zone=nil;SZDragSession *drag=self.drag;
-  if(drag&&drag.token==token){zone=[self dropZoneForDrag:drag point:point option:option];drag.previewZone=zone;}
+  if(drag&&drag.token==token){zone=[self dropZoneForDrag:drag point:point cornerZone:cornerZone option:option];drag.previewZone=zone;}
   dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(zone);});
  });
 }
-- (void)endDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token{
+- (void)endDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token{
  dispatch_async(self.queue,^{
   SZDragSession *drag=self.drag;
   if(!drag||drag.token!=token){
@@ -357,7 +349,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
      if(self.gestureToken!=token)return;
      self.crossReleasePending=NO;self.gestureToken=0;
-     if(!self.drag&&!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))[self resolveDropFallbackAt:point pid:pid start:start option:option];
+     if(!self.drag&&!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft))[self resolveDropFallbackAt:point pid:pid start:start cornerZone:cornerZone option:option];
      [self completePendingInteraction];
     });return;
    }
@@ -368,7 +360,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   NSUInteger settle=drag.titlebarStart?100:55;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)settle*NSEC_PER_MSEC),self.queue,^{
    if(self.drag!=drag||drag.token!=token)return;
-   NSString *zone=[self dropZoneForDrag:drag point:point option:option];self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
+   NSString *zone=[self dropZoneForDrag:drag point:point cornerZone:cornerZone option:option];self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
    if(!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
     AXUIElementRef current=focused(drag.pid);BOOL same=current&&CFEqual(current,drag.element);if(current)CFRelease(current);
     SZBinding *binding=[self binding:drag.element];
@@ -380,11 +372,11 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
      // stays where the user released it. A failed destination binding never
      // restores the old screen's constraint.
      if(!cross&&!zone&&binding&&destination){
-      [self resolveDropFallbackAt:point pid:drag.pid start:drag.origin option:option];
+      [self resolveDropFallbackAt:point pid:drag.pid start:drag.origin cornerZone:cornerZone option:option];
      }else if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
      NSValue *value=zone?self.dragZones[zone]:nil;
      if(value){SZRect target=convert(value.rectValue,self.primaryTop);
-      [self bindElement:drag.element pid:drag.pid zone:zone target:target forceMaximize:SZPointInMaximizeTarget(target,point.x,point.y)];
+      [self bindElement:drag.element pid:drag.pid zone:zone target:target forceMaximize:[zone isEqualToString:cornerZone]];
      }
     }
    }
@@ -392,12 +384,12 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   });
  });
 }
-- (void)resolveDropFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start option:(BOOL)option{
+- (void)resolveDropFallbackAt:(NSPoint)point pid:(pid_t)pid start:(NSPoint)start cornerZone:(NSString *)cornerZone option:(BOOL)option{
  if(self.managementPaused||self.liveActive||!AXIsProcessTrusted())return;
  NSString *source=[self displayAt:start],*destination=[self displayAt:point];
  if(!source||!destination)return;
  BOOL cross=![source isEqual:destination];
- NSString *cornerZone=[self cornerZoneAt:point];
+ if(cornerZone&&!self.dragZones[cornerZone])cornerZone=nil;
  if(!cross&&!self.autoSnapEnabled&&!cornerZone)return;
  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
  if(!app.active||app.hidden||app.terminated)return;
@@ -415,14 +407,14 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   NSString *oldZone=binding.zone;
   if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
   if(self.autoSnapEnabled||cornerZone){
-   NSString *best=nil;double score=-1;
-   for(NSString *key in [self.dragZones.allKeys sortedArrayUsingSelector:@selector(compare:)]){
+   NSString *best=cornerZone;double score=-1;
+   if(!best)for(NSString *key in [self.dragZones.allKeys sortedArrayUsingSelector:@selector(compare:)]){
     if(![[self displayForZone:key] isEqual:destination])continue;
     double v=SZConfirmedDropScore(actual,convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y,false);
     if(v>score){score=v;best=key;}
    }
    if(best){SZRect target=convert(self.dragZones[best].rectValue,self.primaryTop);
-    BOOL corner=SZPointInMaximizeTarget(target,point.x,point.y);
+    BOOL corner=[best isEqualToString:cornerZone];
     if(SZAcceptAutomaticDrop(self.autoSnapEnabled,true,[oldZone isEqual:best],cross,self.automaticReassignment,option,corner))
      [self bindElement:current pid:pid zone:best target:target forceMaximize:corner];
    }

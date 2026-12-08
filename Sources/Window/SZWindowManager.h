@@ -19,8 +19,8 @@
 - (void)cancelZoomVerification;
 // Points use global AX/Quartz coordinates (primary display top-left).
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token;
-- (void)sampleDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *zone))completion;
-- (void)endDragAt:(NSPoint)point option:(BOOL)option token:(NSUInteger)token;
+- (void)sampleDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *zone))completion;
+- (void)endDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token;
 - (void)cancelDrag;
 - (void)setAutoReassign:(BOOL)enabled;
 - (void)setAutoSnapEnabled:(BOOL)enabled;

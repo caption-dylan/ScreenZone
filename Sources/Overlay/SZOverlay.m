@@ -145,8 +145,16 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
   p.ignoresMouseEvents=YES;p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+2;
   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
   p.contentView=[[SZMaximizeTargetView alloc]initWithFrame:NSMakeRect(0,0,hit.w,hit.h)];
-  self.maximizeTargets[key]=p;[p orderFrontRegardless];
+  [p setFrame:r display:YES];[p orderFrontRegardless];self.maximizeTargets[key]=p;
  }
+}
+- (NSString *)maximizeZoneAtScreenPoint:(NSPoint)point{
+ // AppKit screen points on both sides; no Quartz conversion or guessed hit box.
+ for(NSString *key in self.maximizeTargets){
+  NSPanel *p=self.maximizeTargets[key];
+  if(p.visible&&NSPointInRect(point,p.frame))return key;
+ }
+ return nil;
 }
 - (void)highlightCorner:(NSString *)zone{
  if(zone&&!self.maximizeTargets[zone])zone=nil;
