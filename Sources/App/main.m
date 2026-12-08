@@ -5,6 +5,7 @@
 #import "../Layout/SZLayout.h"
 #import "../Overlay/SZOverlay.h"
 #import "../Window/SZWindowManager.h"
+#import "../Core/SZGeometry.h"
 // The editor uses logical screen points in top-left coordinates, scaled to a native preview.
 static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,double ratio){
  if([node[@"kind"] isEqual:@"leaf"])return node;
@@ -141,6 +142,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)cancelLayoutEditing;
 - (void)handleMouse:(NSEvent *)event;
 - (void)cancelTracking;
+- (void)refreshMaximizeTargets;
 - (BOOL)handleDivider:(NSString *)display divider:(NSString *)divider phase:(NSInteger)phase point:(NSPoint)point;
 @end
 @implementation SZApp
@@ -184,8 +186,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   [self cancelTracking];[self installGlobalMouseMonitor];[self.manager permissionChanged];
   if(granted){self.status=@"辅助功能已授权，窗口管理可用";[self.manager checkPID:self.lastPID];}
   else{self.status=@"辅助功能未授权";if(self.layoutEditing)[self cancelLayoutEditing];}
-  self.item.button.toolTip=self.status;
- }else if(granted&&!self.mouseUpMonitor)[self installGlobalMouseMonitor];
+  self.item.button.toolTip=self.status;[self refreshMaximizeTargets];
+ }else if(granted&&!self.mouseUpMonitor){[self installGlobalMouseMonitor];if(self.mouseUpMonitor)[self refreshMaximizeTargets];}
  if(granted&&self.permissionTimer){[self.permissionTimer invalidate];self.permissionTimer=nil;}
 }
 - (void)permissionTick:(NSTimer *)timer{
@@ -198,6 +200,10 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.permissionDeadline=NSProcessInfo.processInfo.systemUptime+120;
  self.permissionTimer=[NSTimer timerWithTimeInterval:1 target:self selector:@selector(permissionTick:) userInfo:nil repeats:YES];
  self.permissionTimer.tolerance=.2;[NSRunLoop.mainRunLoop addTimer:self.permissionTimer forMode:NSRunLoopCommonModes];
+}
+- (void)refreshMaximizeTargets{
+ if(self.autoSnap&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
+ else [self.overlay hideMaximizeTargets];
 }
 - (void)cancelTracking{
  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;
@@ -233,9 +239,13 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  if(self.samplePending||event.timestamp-self.lastDragSample<.05)return;
  self.samplePending=YES;self.lastDragSample=event.timestamp;NSUInteger token=self.dragToken;
  __weak SZApp *weak=self;
- [self.manager sampleDragAt:[self quartzPoint:event] option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token completion:^(NSString *zone){
+ NSPoint point=[self quartzPoint:event];
+ [self.manager sampleDragAt:point option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token completion:^(NSString *zone){
   SZApp *app=weak;if(!app||!app.trackingDrag||app.dragToken!=token)return;app.samplePending=NO;
-  NSValue *v=zone?app.zones[zone]:nil;if(v)[app.overlay showPreview:v.rectValue];else[app.overlay hidePreview];
+  NSValue *v=zone?app.zones[zone]:nil;
+  if(v){NSRect r=v.rectValue;SZRect z={NSMinX(r),app.primaryTop-NSMaxY(r),NSWidth(r),NSHeight(r)};
+   [app.overlay showPreview:r maximize:SZPointInMaximizeTarget(z,point.x,point.y)];
+  }else[app.overlay hidePreview];
  }];
 }
 - (void)activated:(NSNotification *)n{[self updatePermission];NSRunningApplication *a=n.userInfo[NSWorkspaceApplicationKey];if(a.processIdentifier!=getpid()){self.lastPID=a.processIdentifier;[self.manager checkPID:self.lastPID];}}
@@ -244,7 +254,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)suspend:(NSNotification *)n{[self cancelLayoutEditing];self.sleeping=YES;[self cancelTracking];[self.overlay clear];[self.manager setPaused:YES];}
 - (void)resume:(NSNotification *)n{self.sleeping=NO;[self updatePermission];[self reload];[self.manager setPaused:self.paused];}
 - (void)screenChanged:(NSNotification *)n{[self cancelLayoutEditing];[self reload];}
-- (void)reload{[self cancelTracking];[self.overlay clear];NSMutableDictionary *all=[NSMutableDictionary dictionary],*screens=[NSMutableDictionary dictionary];for(NSScreen *s in NSScreen.screens){NSString *key=SZDisplayKey(s);screens[key]=[NSValue valueWithRect:s.frame];NSDictionary *root=[self.store rootForKey:key];if(!root)continue;NSDictionary *zones=SZZones(root,s.visibleFrame,s.backingScaleFactor);if(!zones){self.status=@"显示器尺寸不足，已暂停该布局";continue;}for(NSString *zone in zones)all[[NSString stringWithFormat:@"%@/%@",key,zone]]=zones[zone];if(!self.hidden&&!self.sleeping)[self.overlay showDividersForScreen:s root:root key:key interactive:!self.paused];}self.zones=all;[self.manager refreshZones:all screens:screens primaryTop:self.primaryTop];}
+- (void)reload{[self cancelTracking];[self.overlay clear];NSMutableDictionary *all=[NSMutableDictionary dictionary],*screens=[NSMutableDictionary dictionary];for(NSScreen *s in NSScreen.screens){NSString *key=SZDisplayKey(s);screens[key]=[NSValue valueWithRect:s.frame];NSDictionary *root=[self.store rootForKey:key];if(!root)continue;NSDictionary *zones=SZZones(root,s.visibleFrame,s.backingScaleFactor);if(!zones){self.status=@"显示器尺寸不足，已暂停该布局";continue;}for(NSString *zone in zones)all[[NSString stringWithFormat:@"%@/%@",key,zone]]=zones[zone];if(!self.hidden&&!self.sleeping)[self.overlay showDividersForScreen:s root:root key:key interactive:!self.paused];}self.zones=all;[self.manager refreshZones:all screens:screens primaryTop:self.primaryTop];[self refreshMaximizeTargets];}
 - (NSMenuItem *)add:(NSMenu *)m title:(NSString *)title action:(SEL)action object:(id)obj{NSMenuItem *i=[[NSMenuItem alloc]initWithTitle:title action:action keyEquivalent:@""];i.target=self;i.representedObject=obj;[m addItem:i];return i;}
 - (void)menuNeedsUpdate:(NSMenu *)menu{[self updatePermission];[menu removeAllItems];menu.autoenablesItems=NO;
  NSMenuItem *permission=[self add:menu title:self.permissionGranted?@"辅助功能：已授权":@"辅助功能：未授权" action:nil object:nil];permission.enabled=NO;
@@ -304,7 +314,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 }
 - (void)beginLayoutEditingForKey:(NSString *)key canvas:(SZLayoutCanvas *)canvas{
  [self cancelTracking];self.layoutEditing=YES;self.liveKey=key;self.liveCanvas=canvas;self.layoutToken++;
- if(!self.directDivider)[self.overlay clear];[self.manager beginLiveLayout:self.layoutToken];
+ if(!self.directDivider)[self.overlay clear];else [self.overlay hideMaximizeTargets];[self.manager beginLiveLayout:self.layoutToken];
  __weak SZApp *weak=self;
  canvas.layoutChanged=^(NSDictionary *draft){
   SZApp *app=weak;if(!app||!app.layoutEditing)return;
@@ -406,7 +416,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)assign:(NSMenuItem *)i{NSValue *v=self.zones[i.representedObject];if(v)[self.manager bindPID:self.lastPID zone:i.representedObject frame:v.rectValue primaryTop:self.primaryTop];}
 - (void)maximize:(id)sender{[self.manager maximizePID:self.lastPID];}
 - (void)unbind:(id)sender{[self.manager unbindPID:self.lastPID];}
-- (void)toggleAutoSnap:(id)sender{self.autoSnap=!self.autoSnap;[NSUserDefaults.standardUserDefaults setBool:!self.autoSnap forKey:@"disableAutoSnap"];[self.manager setAutoSnapEnabled:self.autoSnap];[self cancelTracking];}
+- (void)toggleAutoSnap:(id)sender{self.autoSnap=!self.autoSnap;[NSUserDefaults.standardUserDefaults setBool:!self.autoSnap forKey:@"disableAutoSnap"];[self.manager setAutoSnapEnabled:self.autoSnap];[self cancelTracking];[self refreshMaximizeTargets];}
 - (void)toggleMaximizeOnPlacement:(id)sender{
  self.maximizeOnPlacement=!self.maximizeOnPlacement;
  [NSUserDefaults.standardUserDefaults setBool:!self.maximizeOnPlacement forKey:@"disableMaximizeOnPlacement"];

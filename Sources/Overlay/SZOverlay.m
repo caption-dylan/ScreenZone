@@ -1,6 +1,7 @@
 #import "SZOverlay.h"
 #import <math.h>
 #import "../Layout/SZLayout.h"
+#import "../Core/SZGeometry.h"
 // A desktop overlay must never become a screen-sized interactive window.
 static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(!isfinite(r.origin.x)||!isfinite(r.origin.y)||!isfinite(r.size.width)||!isfinite(r.size.height))return NO;
@@ -59,22 +60,40 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(dragging&&self.gesture)self.gesture(self.displayKey,self.dividerID,2,NSEvent.mouseLocation);
 }
 @end
+@interface SZMaximizeTargetView:NSView
+@end
+@implementation SZMaximizeTargetView
+- (void)drawRect:(NSRect)dirty{
+ NSRect r=NSInsetRect(self.bounds,.75,.75);
+ NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
+ [[NSColor.blackColor colorWithAlphaComponent:.16] setFill];[outline fill];
+ [[NSColor.whiteColor colorWithAlphaComponent:.42] setStroke];outline.lineWidth=1;[outline stroke];
+ CGFloat x=NSMidX(r),y=NSMidY(r);
+ NSBezierPath *glyph=[NSBezierPath bezierPath];
+ [glyph moveToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];
+ [glyph moveToPoint:NSMakePoint(x,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y)];
+ [glyph moveToPoint:NSMakePoint(x,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y)];
+ [[NSColor.whiteColor colorWithAlphaComponent:.8] setStroke];glyph.lineWidth=1.5;[glyph stroke];
+}
+@end
 @interface SZPreviewView:NSView
+@property(nonatomic) BOOL maximize;
 @end
 @implementation SZPreviewView
 - (void)drawRect:(NSRect)dirty{
  NSRect r=NSInsetRect(self.bounds,1,1);
  NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:r xRadius:7 yRadius:7];
- [[NSColor.controlAccentColor colorWithAlphaComponent:.08] setFill];[path fill];
- [[NSColor.controlAccentColor colorWithAlphaComponent:.35] setStroke];path.lineWidth=2;[path stroke];
+ [[NSColor.controlAccentColor colorWithAlphaComponent:self.maximize?.16:.08] setFill];[path fill];
+ [[NSColor.controlAccentColor colorWithAlphaComponent:self.maximize?.85:.35] setStroke];path.lineWidth=self.maximize?3:2;[path stroke];
 }
 @end
 @interface SZOverlay ()
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSPanel *> *panels;
 @property(nonatomic,strong) NSPanel *preview;
+@property(nonatomic,strong) NSMutableArray<NSPanel *> *maximizeTargets;
 @end
 @implementation SZOverlay
-- (instancetype)init{if((self=[super init]))_panels=[NSMutableDictionary dictionary];return self;}
+- (instancetype)init{if((self=[super init])){_panels=[NSMutableDictionary dictionary];_maximizeTargets=[NSMutableArray array];}return self;}
 - (void)showDividersForScreen:(NSScreen *)screen root:(NSDictionary *)root key:(NSString *)key interactive:(BOOL)interactive{
  NSString *prefix=[key stringByAppendingString:@"/"];NSMutableSet *keep=[NSMutableSet set];
  // Update existing panels in place: the original view retains mouse capture
@@ -105,16 +124,36 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  }
  for(NSString *k in self.panels.allKeys)if([k hasPrefix:prefix]&&![keep containsObject:k]){NSPanel *panel=self.panels[k];panel.ignoresMouseEvents=YES;[panel orderOut:nil];[self.panels removeObjectForKey:k];}
 }
-- (void)showPreview:(NSRect)rect{
- if(self.preview&&NSEqualRects(self.preview.frame,rect))return;
+- (void)showMaximizeTargets:(NSDictionary<NSString *,NSValue *> *)zones{
+ [self hideMaximizeTargets];
+ for(NSValue *value in zones.allValues){
+  NSRect zone=value.rectValue;
+  // Local top-left geometry mirrors the AX hit test without needing a screen origin.
+  SZRect hit=SZMaximizeTarget((SZRect){0,0,NSWidth(zone),NSHeight(zone)});
+  if(!SZValid(hit))continue;
+  NSRect r=NSMakeRect(NSMinX(zone)+hit.x,NSMaxY(zone)-hit.y-hit.h,hit.w,hit.h);
+  NSPanel *p=[[SZDividerPanel alloc]initWithContentRect:r styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+  p.ignoresMouseEvents=YES;p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+2;
+  p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
+  p.contentView=[[SZMaximizeTargetView alloc]initWithFrame:NSMakeRect(0,0,hit.w,hit.h)];
+  [self.maximizeTargets addObject:p];[p orderFrontRegardless];
+ }
+}
+- (void)hideMaximizeTargets{for(NSPanel *p in self.maximizeTargets)[p orderOut:nil];[self.maximizeTargets removeAllObjects];}
+- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize{
+ SZPreviewView *existing=(SZPreviewView *)self.preview.contentView;
+ if(self.preview&&NSEqualRects(self.preview.frame,rect)&&existing.maximize==maximize)return;
  if(!self.preview){
   NSPanel *p=[[NSPanel alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
   p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.ignoresMouseEvents=YES;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+1;
   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
   SZPreviewView *view=[[SZPreviewView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(rect),NSHeight(rect))];view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;p.contentView=view;self.preview=p;
  }
- [self.preview setFrame:rect display:YES];[self.preview orderFrontRegardless];
+ SZPreviewView *view=(SZPreviewView *)self.preview.contentView;
+ view.maximize=maximize;view.needsDisplay=YES;
+ if(!NSEqualRects(self.preview.frame,rect))[self.preview setFrame:rect display:YES];
+ [self.preview orderFrontRegardless];
 }
 - (void)hidePreview{[self.preview orderOut:nil];self.preview=nil;}
-- (void)clear{[self hidePreview];for(NSPanel *p in self.panels.allValues){p.ignoresMouseEvents=YES;[p orderOut:nil];}[self.panels removeAllObjects];}
+- (void)clear{[self hidePreview];[self hideMaximizeTargets];for(NSPanel *p in self.panels.allValues){p.ignoresMouseEvents=YES;[p orderOut:nil];}[self.panels removeAllObjects];}
 @end

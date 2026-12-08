@@ -147,7 +147,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic) pid_t gesturePID;
 @property(nonatomic) NSUInteger gestureToken;
 @property(nonatomic) BOOL crossReleasePending;
-- (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target;
+- (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize;
 - (void)completePendingInteraction;
 - (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point option:(BOOL)option;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
@@ -306,7 +306,6 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  if(!cross&&(!drag.movementConfirmed||hypot(current.x-drag.initial.x,current.y-drag.initial.y)<6||(!drag.titlebarStart&&!SZPointInZone(expanded,point.x,point.y))))return nil;
  SZBinding *binding=[self binding:drag.element];
  if(!self.autoSnapEnabled)return nil;
- if(binding&&!cross&&!option&&!self.automaticReassignment)return nil;
  NSString *destination=[self displayAt:point];
  if(!destination)return nil;
  NSString *best=nil;double bestScore=-1;
@@ -316,7 +315,10 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   double score=SZConfirmedDropScore(current,z,point.x,point.y,[drag.previewZone isEqual:key]);
   if(score>bestScore){bestScore=score;best=key;}
  }
- if(!best||[binding.zone isEqual:best])return nil;
+ if(!best)return nil;
+ SZRect target=convert(self.dragZones[best].rectValue,self.primaryTop);
+ BOOL corner=SZPointInMaximizeTarget(target,point.x,point.y);
+ if(!SZAcceptDrop(binding!=nil,[binding.zone isEqual:best],cross,self.automaticReassignment,option,corner))return nil;
  // The existing zone is retained for in-zone movement. For a new zone,
  // exact pointer intent is sufficient after actual window motion is verified.
  // Do not demand overlap or a fixed inset: narrow edge zones need to work.
@@ -364,7 +366,9 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
       [self resolveDropFallbackAt:point pid:drag.pid start:drag.origin option:option];
      }else if(cross){[self remove:binding];[self message:@"窗口已跨屏，解除原分区绑定"];}
      NSValue *value=zone?self.dragZones[zone]:nil;
-     if(value)[self bindElement:drag.element pid:drag.pid zone:zone target:convert(value.rectValue,self.primaryTop)];
+     if(value){SZRect target=convert(value.rectValue,self.primaryTop);
+      [self bindElement:drag.element pid:drag.pid zone:zone target:target forceMaximize:SZPointInMaximizeTarget(target,point.x,point.y)];
+     }
     }
    }
    [self completePendingInteraction];
@@ -376,7 +380,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  NSString *source=[self displayAt:start],*destination=[self displayAt:point];
  if(!source||!destination)return;
  BOOL cross=![source isEqual:destination];
- if(!cross&&(!self.autoSnapEnabled||(!option&&!self.automaticReassignment)))return;
+ if(!cross&&!self.autoSnapEnabled)return;
  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
  if(!app.active||app.hidden||app.terminated)return;
  AXUIElementRef current=focused(pid);if(!current)return;
@@ -399,7 +403,11 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     double v=SZConfirmedDropScore(actual,convert(self.dragZones[key].rectValue,self.primaryTop),point.x,point.y,false);
     if(v>score){score=v;best=key;}
    }
-   if(best&&![oldZone isEqual:best])[self bindElement:current pid:pid zone:best target:convert(self.dragZones[best].rectValue,self.primaryTop)];
+   if(best){SZRect target=convert(self.dragZones[best].rectValue,self.primaryTop);
+    BOOL corner=SZPointInMaximizeTarget(target,point.x,point.y);
+    if(SZAcceptDrop(true,[oldZone isEqual:best],cross,self.automaticReassignment,option,corner))
+     [self bindElement:current pid:pid zone:best target:target forceMaximize:corner];
+   }
   }
  }
  CFRelease(current);
@@ -408,14 +416,14 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (void)bindPID:(pid_t)pid zone:(NSString *)zone frame:(NSRect)r primaryTop:(CGFloat)top{dispatch_async(self.queue,^{
  if(self.managementPaused||![self authorized])return;
  AXUIElementRef e=focused(pid);if(!e){[self message:@"没有可用的前台窗口"];return;}
- [self bindElement:e pid:pid zone:zone target:convert(r,top)];CFRelease(e);
+ [self bindElement:e pid:pid zone:zone target:convert(r,top) forceMaximize:NO];CFRelease(e);
  });}
-- (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target{
+- (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize{
  if(self.managementPaused||self.liveActive||![self authorized])return;
  SZRect original,actual;if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){[self message:@"窗口不可移动或不可调整尺寸"];return;}
  // The placement frame may be smaller than the zone. Keep the zone as the
  // binding's constraint rectangle so future free resizing and reflow still work.
- SZRect desired=SZPlacementForZone(original,target,self.maximizeNewPlacement);
+ SZRect desired=SZPlacementForZone(original,target,forceMaximize||self.maximizeNewPlacement);
  SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=(AXUIElementRef)CFRetain(e);b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
  if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.layoutPending=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
  if(!placeInZone(e,original,desired,target,&actual)){SZRect now;BOOL readable=frame(e,&now);if(readable)apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:readable&& (now.w>target.w+1||now.h>target.h+1)?[NSString stringWithFormat:@"应用尺寸 %.0f×%.0f 超过目标分区 %.0f×%.0f，换区失败",now.w,now.h,target.w,target.h]:@"换区失败：应用未接受目标位置，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}

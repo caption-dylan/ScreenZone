@@ -108,6 +108,17 @@ bool SZIsTitlebarMove(SZRect start,SZRect current,double dx,double dy){
 bool SZPointInZone(SZRect z,double x,double y){
  return SZValid(z)&&isfinite(x)&&isfinite(y)&&x>=z.x&&x<z.x+z.w&&y>=z.y&&y<z.y+z.h;
 }
+SZRect SZMaximizeTarget(SZRect z){
+ if(!SZValid(z)||z.w<=16||z.h<=16)return (SZRect){0};
+ double w=fmin(64,z.w-16),h=fmin(40,z.h-16);
+ return (SZRect){z.x+z.w-8-w,z.y+8,w,h};
+}
+bool SZPointInMaximizeTarget(SZRect z,double x,double y){return SZPointInZone(SZMaximizeTarget(z),x,y);}
+bool SZAcceptDrop(bool bound,bool sameZone,bool cross,bool autoReassign,bool option,bool corner){
+ // Corner is an explicit placement gesture, including within the current zone.
+ if(corner)return true;
+ return !sameZone&&(!bound||cross||autoReassign||option);
+}
 bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy){
  if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
  // Actual translation must track the pointer and preserve size. Reject content drags and resizing.

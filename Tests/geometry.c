@@ -101,5 +101,21 @@ int main(void){
  assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){200,40,900,700},850,0));
  assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){100,100,1000,700},850,0));
  assert(SZRectNear(SZPlacementForZone(wide,c3,false),(SZRect){960,40,480,650},0));
+ // Corner placement is explicit and independent of normal maximize-on-placement.
+ SZRect hot=SZMaximizeTarget((SZRect){-900,-700,450,500});
+ assert(SZRectNear(hot,(SZRect){-522,-692,64,40},0));
+ assert(SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-522,-692));
+ assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-458,-692));
+ assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-522,-652));
+ assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-451,-699));
+ assert(SZRectNear(SZMaximizeTarget((SZRect){100,200,160,120}),(SZRect){188,208,64,40},0));
+ assert(!SZValid(SZMaximizeTarget((SZRect){0,0,10,10})));
+ assert(SZAcceptDrop(true,true,false,false,false,true));
+ assert(SZAcceptDrop(true,false,false,false,false,true));
+ assert(!SZAcceptDrop(true,true,false,true,true,false));
+ assert(!SZAcceptDrop(true,false,false,false,false,false));
+ assert(SZAcceptDrop(true,false,false,false,true,false));
+ assert(SZAcceptDrop(true,false,true,false,false,false));
+ assert(SZAcceptDrop(false,false,false,false,false,false));
  return 0;
 }
