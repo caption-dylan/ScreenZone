@@ -5,7 +5,7 @@
 - (void)showDividersForScreen:(NSScreen *)screen root:(NSDictionary *)root key:(NSString *)key interactive:(BOOL)interactive;
 - (void)showMaximizeTargets:(NSDictionary<NSString *,NSValue *> *)zones;
 - (void)hideMaximizeTargets;
-- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize;
+- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize cornerZone:(NSString *)cornerZone;
 - (void)hidePreview;
 - (void)clear;
 @end

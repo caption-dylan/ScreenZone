@@ -61,20 +61,27 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 }
 @end
 @interface SZMaximizeTargetView:NSView
+@property(nonatomic) BOOL active;
 @end
 @implementation SZMaximizeTargetView
 - (void)drawRect:(NSRect)dirty{
  NSRect r=NSInsetRect(self.bounds,.75,.75);
  NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
- [[NSColor.blackColor colorWithAlphaComponent:.16] setFill];[outline fill];
- [[NSColor.whiteColor colorWithAlphaComponent:.42] setStroke];outline.lineWidth=1;[outline stroke];
+ BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+ NSColor *blue=NSColor.systemBlueColor;
+ // A distinct blue drop target remains visible regardless of the normal placement preference.
+ [[blue colorWithAlphaComponent:self.active?.72:(dark?.34:.28)] setFill];[outline fill];
+ [[blue colorWithAlphaComponent:self.active?1:.70] setStroke];outline.lineWidth=self.active?1.5:1;[outline stroke];
  CGFloat x=NSMidX(r),y=NSMidY(r);
  NSBezierPath *glyph=[NSBezierPath bezierPath];
  [glyph moveToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];
  [glyph moveToPoint:NSMakePoint(x,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y)];
  [glyph moveToPoint:NSMakePoint(x,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y)];
- [[NSColor.whiteColor colorWithAlphaComponent:.8] setStroke];glyph.lineWidth=1.5;[glyph stroke];
+ // The dark outline keeps the white glyph legible over bright window content.
+ [[NSColor.blackColor colorWithAlphaComponent:.45] setStroke];glyph.lineWidth=2.8;[glyph stroke];
+ [[NSColor.whiteColor colorWithAlphaComponent:self.active?1:.95] setStroke];glyph.lineWidth=1.5;[glyph stroke];
 }
+- (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
 @end
 @interface SZPreviewView:NSView
 @property(nonatomic) BOOL maximize;
@@ -90,10 +97,12 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 @interface SZOverlay ()
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSPanel *> *panels;
 @property(nonatomic,strong) NSPanel *preview;
-@property(nonatomic,strong) NSMutableArray<NSPanel *> *maximizeTargets;
+@property(nonatomic,strong) NSMutableDictionary<NSString *,NSPanel *> *maximizeTargets;
+@property(nonatomic,copy) NSString *activeCornerZone;
+- (void)highlightCorner:(NSString *)zone;
 @end
 @implementation SZOverlay
-- (instancetype)init{if((self=[super init])){_panels=[NSMutableDictionary dictionary];_maximizeTargets=[NSMutableArray array];}return self;}
+- (instancetype)init{if((self=[super init])){_panels=[NSMutableDictionary dictionary];_maximizeTargets=[NSMutableDictionary dictionary];}return self;}
 - (void)showDividersForScreen:(NSScreen *)screen root:(NSDictionary *)root key:(NSString *)key interactive:(BOOL)interactive{
  NSString *prefix=[key stringByAppendingString:@"/"];NSMutableSet *keep=[NSMutableSet set];
  // Update existing panels in place: the original view retains mouse capture
@@ -126,8 +135,8 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 }
 - (void)showMaximizeTargets:(NSDictionary<NSString *,NSValue *> *)zones{
  [self hideMaximizeTargets];
- for(NSValue *value in zones.allValues){
-  NSRect zone=value.rectValue;
+ for(NSString *key in zones){
+  NSRect zone=zones[key].rectValue;
   // Local top-left geometry mirrors the AX hit test without needing a screen origin.
   SZRect hit=SZMaximizeTarget((SZRect){0,0,NSWidth(zone),NSHeight(zone)});
   if(!SZValid(hit))continue;
@@ -136,11 +145,22 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
   p.ignoresMouseEvents=YES;p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+2;
   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
   p.contentView=[[SZMaximizeTargetView alloc]initWithFrame:NSMakeRect(0,0,hit.w,hit.h)];
-  [self.maximizeTargets addObject:p];[p orderFrontRegardless];
+  self.maximizeTargets[key]=p;[p orderFrontRegardless];
  }
 }
-- (void)hideMaximizeTargets{for(NSPanel *p in self.maximizeTargets)[p orderOut:nil];[self.maximizeTargets removeAllObjects];}
-- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize{
+- (void)highlightCorner:(NSString *)zone{
+ if(zone&&!self.maximizeTargets[zone])zone=nil;
+ if(self.activeCornerZone==zone||[self.activeCornerZone isEqualToString:zone])return;
+ // Redraw only the old and new targets, never every panel per mouse sample.
+ SZMaximizeTargetView *old=self.activeCornerZone?(SZMaximizeTargetView *)self.maximizeTargets[self.activeCornerZone].contentView:nil;
+ old.active=NO;old.needsDisplay=YES;
+ self.activeCornerZone=zone;
+ SZMaximizeTargetView *next=zone?(SZMaximizeTargetView *)self.maximizeTargets[zone].contentView:nil;
+ next.active=YES;next.needsDisplay=YES;
+}
+- (void)hideMaximizeTargets{[self highlightCorner:nil];for(NSPanel *p in self.maximizeTargets.allValues)[p orderOut:nil];[self.maximizeTargets removeAllObjects];}
+- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize cornerZone:(NSString *)cornerZone{
+ [self highlightCorner:cornerZone];
  SZPreviewView *existing=(SZPreviewView *)self.preview.contentView;
  if(self.preview&&NSEqualRects(self.preview.frame,rect)&&existing.maximize==maximize)return;
  if(!self.preview){
@@ -154,6 +174,6 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(!NSEqualRects(self.preview.frame,rect))[self.preview setFrame:rect display:YES];
  [self.preview orderFrontRegardless];
 }
-- (void)hidePreview{[self.preview orderOut:nil];self.preview=nil;}
+- (void)hidePreview{[self highlightCorner:nil];[self.preview orderOut:nil];self.preview=nil;}
 - (void)clear{[self hidePreview];[self hideMaximizeTargets];for(NSPanel *p in self.panels.allValues){p.ignoresMouseEvents=YES;[p orderOut:nil];}[self.panels removeAllObjects];}
 @end

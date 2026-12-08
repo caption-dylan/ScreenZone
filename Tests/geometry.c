@@ -101,6 +101,17 @@ int main(void){
  assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){200,40,900,700},850,0));
  assert(!SZIsTitlebarMove((SZRect){100,40,1000,700},(SZRect){100,100,1000,700},850,0));
  assert(SZRectNear(SZPlacementForZone(wide,c3,false),(SZRect){960,40,480,650},0));
+ // Test the four combinations using the same policy as preview and real AX placement.
+ assert(!SZShouldMaximizePlacement(false,false));
+ assert(SZShouldMaximizePlacement(false,true));
+ assert(SZShouldMaximizePlacement(true,false));
+ assert(SZShouldMaximizePlacement(true,true));
+ for(int preference=0;preference<2;preference++){
+  for(int corner=0;corner<2;corner++){
+   SZRect result=SZPlacementForZone(small,placementZone,SZShouldMaximizePlacement(preference!=0,corner!=0));
+   assert(SZRectNear(result,(preference||corner)?placementZone:small,0));
+  }
+ }
  // Corner placement is explicit and independent of normal maximize-on-placement.
  SZRect hot=SZMaximizeTarget((SZRect){-900,-700,450,500});
  assert(SZRectNear(hot,(SZRect){-522,-692,64,40},0));
