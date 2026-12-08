@@ -8,6 +8,7 @@ SZRect SZClamp(SZRect window,SZRect zone);
 SZRect SZPlacementForZone(SZRect window,SZRect zone,bool maximize);
 // The ordinary preference never disables an explicit corner maximize.
 bool SZShouldMaximizePlacement(bool maximizeOnPlacement,bool corner);
+bool SZShouldShowMaximizeTargets(bool enabled,bool hideDividers,bool confirmedDrag);
 SZRect SZConstrainInteraction(SZRect previous,SZRect window,SZRect zone);
 // Reflow a window when its assigned zone changes, preserving edge anchors and free sizes.
 SZRect SZReflowWindow(SZRect window,SZRect oldZone,SZRect newZone);

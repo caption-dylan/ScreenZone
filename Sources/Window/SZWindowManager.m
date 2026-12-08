@@ -156,7 +156,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize;
 - (void)completePendingInteraction;
 - (void)verifyCornerPlacement:(SZBinding *)b;
-- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option;
+- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option moving:(BOOL *)moving;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
 - (void)enforce:(SZBinding *)b maximize:(BOOL)max;
 - (void)schedule:(SZBinding *)b delay:(NSUInteger)ms;
@@ -298,7 +298,8 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   SZDragSession *drag=[SZDragSession new];drag.element=element;drag.pid=actualPID;drag.initial=initial;drag.origin=point;drag.titlebarStart=point.y-initial.y<=fmin(70,initial.h);drag.token=token;drag.sourceDisplay=[self displayAt:point];self.drag=drag;
  });
 }
-- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option{
+- (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option moving:(BOOL *)moving{
+ if(moving)*moving=NO;
  if(!drag||self.managementPaused||self.liveActive||!AXIsProcessTrusted())return nil;
  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:drag.pid];
  if(!app||app.terminated||app.hidden||!app.active||flag(drag.element,CFSTR("AXFullScreen"))||flag(drag.element,kAXMinimizedAttribute))return nil;
@@ -309,12 +310,13 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  BOOL cornerMove=cornerZone&&SZCornerMoveConfirmed(drag.initial,current,dx,dy,drag.titlebarStart,drag.movementConfirmed);
  if(SZIsWindowMove(drag.initial,current,dx,dy)||(drag.titlebarStart&&SZIsTitlebarMove(drag.initial,current,dx,dy)))drag.movementConfirmed=YES;
  // Explicit target wins, but still requires real window movement.
- if(cornerZone&&(cross||cornerMove))return cornerZone;
+ if(cornerZone&&(cross||cornerMove)){if(moving)*moving=YES;return cornerZone;}
  if(!cross&&(fabs(current.w-drag.initial.w)>3||fabs(current.h-drag.initial.h)>3))return nil;
  // A move already established during sampling remains valid if the window
  // hits a native edge, provided it really moved and the cursor remains near it.
  SZRect expanded={current.x-24,current.y-24,current.w+48,current.h+48};
  if(!cross&&(!drag.movementConfirmed||hypot(current.x-drag.initial.x,current.y-drag.initial.y)<6||(!drag.titlebarStart&&!SZPointInZone(expanded,point.x,point.y))))return nil;
+ if(moving)*moving=YES;
  SZBinding *binding=[self binding:drag.element];
  NSString *destination=[self displayAt:point];
  if(!destination)return nil;
@@ -333,11 +335,11 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  // Do not demand overlap or a fixed inset: narrow edge zones need to work.
  return best;
 }
-- (void)sampleDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *))completion{
+- (void)sampleDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *,BOOL))completion{
  dispatch_async(self.queue,^{
-  NSString *zone=nil;SZDragSession *drag=self.drag;
-  if(drag&&drag.token==token){zone=[self dropZoneForDrag:drag point:point cornerZone:cornerZone option:option];drag.previewZone=zone;}
-  dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(zone);});
+  NSString *zone=nil;BOOL moving=NO;SZDragSession *drag=self.drag;
+  if(drag&&drag.token==token){zone=[self dropZoneForDrag:drag point:point cornerZone:cornerZone option:option moving:&moving];drag.previewZone=zone;}
+  dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(zone,moving);});
  });
 }
 - (void)endDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token{
@@ -360,7 +362,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   NSUInteger settle=drag.titlebarStart?100:55;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)settle*NSEC_PER_MSEC),self.queue,^{
    if(self.drag!=drag||drag.token!=token)return;
-   NSString *zone=[self dropZoneForDrag:drag point:point cornerZone:cornerZone option:option];self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
+   NSString *zone=[self dropZoneForDrag:drag point:point cornerZone:cornerZone option:option moving:NULL];self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
    if(!CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
     AXUIElementRef current=focused(drag.pid);BOOL same=current&&CFEqual(current,drag.element);if(current)CFRelease(current);
     SZBinding *binding=[self binding:drag.element];

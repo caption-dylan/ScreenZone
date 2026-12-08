@@ -128,7 +128,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic) NSUInteger dragToken;
 @property(nonatomic) NSTimeInterval lastDragSample;
 @property(nonatomic) NSPoint latestDragPoint;
-@property(nonatomic) BOOL latestDragOption;
+@property(nonatomic) BOOL latestDragOption,windowDragConfirmed;
 @property(nonatomic) BOOL permissionKnown,permissionGranted,layoutEditing;
 @property(nonatomic,strong) NSTimer *permissionTimer;
 @property(nonatomic) NSTimeInterval permissionDeadline;
@@ -213,14 +213,16 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.permissionTimer.tolerance=.2;[NSRunLoop.mainRunLoop addTimer:self.permissionTimer forMode:NSRunLoopCommonModes];
 }
 - (void)refreshMaximizeTargets{
- if(self.maximizeOnFixedRegion&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
+ // Keep hit frames configured even when the desktop is visually hidden.
+ if(self.maximizeOnFixedRegion&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.layoutEditing)[self.overlay configureMaximizeTargets:self.zones visible:SZShouldShowMaximizeTargets(true,self.hidden,self.windowDragConfirmed)];
  else [self.overlay hideMaximizeTargets];
 }
 - (NSString *)fixedRegionAtScreenPoint:(NSPoint)point{
  return self.maximizeOnFixedRegion?[self.overlay maximizeZoneAtScreenPoint:point]:nil;
 }
 - (void)cancelTracking{
- self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;
+ self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.windowDragConfirmed=NO;self.dragToken++;
+ if(self.hidden)[self.overlay setMaximizeTargetsVisible:NO];
  [self.overlay highlightCorner:nil];[self.overlay hidePreview];[self.manager cancelDrag];[self.manager cancelZoomVerification];
 }
 - (NSPoint)screenPointForEvent:(NSEvent *)event{
@@ -245,7 +247,9 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  if(event.type==NSEventTypeLeftMouseUp){
   BOOL active=self.trackingDrag;NSUInteger token=self.dragToken;
   BOOL zoom=self.zoomClick||(!active&&event.clickCount>=2);
-  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;[self.overlay highlightCorner:nil];[self.overlay hidePreview];
+  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.windowDragConfirmed=NO;self.dragToken++;
+  if(self.hidden)[self.overlay setMaximizeTargetsVisible:NO];
+  [self.overlay highlightCorner:nil];[self.overlay hidePreview];
   if(zoom&&!self.layoutEditing&&!self.paused&&!self.sleeping&&self.permissionGranted&&self.zones.count){
    [self.manager verifyNativeZoomPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier];return;
   }
@@ -275,8 +279,12 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   NSPoint p=app.latestDragPoint;BOOL option=app.latestDragOption;
   NSString *cornerZone=[app fixedRegionAtScreenPoint:p];
   app.lastDragSample=NSProcessInfo.processInfo.systemUptime;
-  [app.manager sampleDragAt:[app quartzPointForScreenPoint:p] cornerZone:cornerZone option:option token:token completion:^(NSString *zone){
+  [app.manager sampleDragAt:[app quartzPointForScreenPoint:p] cornerZone:cornerZone option:option token:token completion:^(NSString *zone,BOOL moving){
    SZApp *a=weak;if(!a||!a.trackingDrag||a.dragToken!=token)return;a.samplePending=NO;
+   if(moving&&!a.windowDragConfirmed){
+    a.windowDragConfirmed=YES;
+    if(a.hidden&&a.maximizeOnFixedRegion&&a.permissionGranted&&!a.paused&&!a.sleeping&&!a.layoutEditing)[a.overlay setMaximizeTargetsVisible:YES];
+   }
    NSString *latestCorner=[a fixedRegionAtScreenPoint:a.latestDragPoint];
    BOOL changed=!NSEqualPoints(p,a.latestDragPoint)||option!=a.latestDragOption;
    BOOL sameCorner=cornerZone==latestCorner||[cornerZone isEqualToString:latestCorner];
@@ -329,7 +337,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  if(self.permissionGranted){NSMenuItem *zoomStatus=[self add:menu title:@"分区双击控制：安全监听模式" action:nil object:nil];zoomStatus.enabled=NO;}
  if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
- [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil];
+ [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil].toolTip=@"隐藏分割线时固定区域平时隐藏，拖动窗口时临时显示并可触发";
  [self add:menu title:@"刷新显示器及窗口" action:@selector(refresh:) object:nil];
  [menu addItem:NSMenuItem.separatorItem];[self add:menu title:@"退出 ScreenZone" action:@selector(quit:) object:nil];
 }
