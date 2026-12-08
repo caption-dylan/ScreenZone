@@ -121,7 +121,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property BOOL paused,hidden,sleeping;
 @property(nonatomic,strong) NSString *status;
 @property(nonatomic,strong) id mouseUpMonitor,localMouseUpMonitor;
-@property(nonatomic) BOOL autoSnap,autoReassign,maximizeOnPlacement,trackingDrag,samplePending,zoomClick;
+@property(nonatomic) BOOL autoSnap,autoReassign,maximizeOnPlacement,maximizeOnFixedRegion,trackingDrag,samplePending,zoomClick;
 @property(nonatomic) BOOL directDivider;
 @property(nonatomic,copy) NSDictionary *directHandle;
 @property(nonatomic) NSPoint directStart;
@@ -145,6 +145,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)handleMouse:(NSEvent *)event;
 - (void)cancelTracking;
 - (void)refreshMaximizeTargets;
+- (NSString *)fixedRegionAtScreenPoint:(NSPoint)point;
+- (void)toggleMaximizeOnFixedRegion:(id)sender;
 - (void)requestDragSample;
 - (BOOL)handleDivider:(NSString *)display divider:(NSString *)divider phase:(NSInteger)phase point:(NSPoint)point;
 @end
@@ -160,6 +162,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.autoSnap=![NSUserDefaults.standardUserDefaults boolForKey:@"disableAutoSnap"];[self.manager setAutoSnapEnabled:self.autoSnap];
  self.autoReassign=![NSUserDefaults.standardUserDefaults boolForKey:@"disableAutoReassign"];[self.manager setAutoReassign:self.autoReassign];
  self.maximizeOnPlacement=![NSUserDefaults.standardUserDefaults boolForKey:@"disableMaximizeOnPlacement"];[self.manager setMaximizeOnPlacement:self.maximizeOnPlacement];
+ // An absent disable key defaults to enabled, including upgrades from older versions.
+ self.maximizeOnFixedRegion=![NSUserDefaults.standardUserDefaults boolForKey:@"disableMaximizeOnFixedRegion"];
  self.overlay.dividerGesture=^BOOL(NSString *display,NSString *divider,NSInteger phase,NSPoint point){return [weak handleDivider:display divider:divider phase:phase point:point];};
  self.localMouseUpMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *event){[weak cancelTracking];if(event.type==NSEventTypeLeftMouseUp)[weak.manager finishMouseInteraction];return event;}];
  self.lastPID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -209,8 +213,11 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.permissionTimer.tolerance=.2;[NSRunLoop.mainRunLoop addTimer:self.permissionTimer forMode:NSRunLoopCommonModes];
 }
 - (void)refreshMaximizeTargets{
- if(self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
+ if(self.maximizeOnFixedRegion&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
  else [self.overlay hideMaximizeTargets];
+}
+- (NSString *)fixedRegionAtScreenPoint:(NSPoint)point{
+ return self.maximizeOnFixedRegion?[self.overlay maximizeZoneAtScreenPoint:point]:nil;
 }
 - (void)cancelTracking{
  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;
@@ -244,7 +251,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   }
   if(active){
    NSPoint p=[self screenPointForEvent:event];
-   [self.manager endDragAt:[self quartzPointForScreenPoint:p] cornerZone:[self.overlay maximizeZoneAtScreenPoint:p] option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token];
+   [self.manager endDragAt:[self quartzPointForScreenPoint:p] cornerZone:[self fixedRegionAtScreenPoint:p] option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token];
   }
   else [self.manager finishMouseInteraction];return;
  }
@@ -255,7 +262,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.latestDragOption=(event.modifierFlags&NSEventModifierFlagOption)!=0;
  // Immediate geometric hover feedback; AX may still reject a non-window drag.
  // Only actual window movement validated by the manager can trigger placement.
- [self.overlay highlightCorner:[self.overlay maximizeZoneAtScreenPoint:self.latestDragPoint]];
+ [self.overlay highlightCorner:[self fixedRegionAtScreenPoint:self.latestDragPoint]];
  [self requestDragSample];
 }
 - (void)requestDragSample{
@@ -266,11 +273,11 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   SZApp *app=weak;if(!app||!app.trackingDrag||app.dragToken!=token)return;
   NSPoint p=app.latestDragPoint;BOOL option=app.latestDragOption;
-  NSString *cornerZone=[app.overlay maximizeZoneAtScreenPoint:p];
+  NSString *cornerZone=[app fixedRegionAtScreenPoint:p];
   app.lastDragSample=NSProcessInfo.processInfo.systemUptime;
   [app.manager sampleDragAt:[app quartzPointForScreenPoint:p] cornerZone:cornerZone option:option token:token completion:^(NSString *zone){
    SZApp *a=weak;if(!a||!a.trackingDrag||a.dragToken!=token)return;a.samplePending=NO;
-   NSString *latestCorner=[a.overlay maximizeZoneAtScreenPoint:a.latestDragPoint];
+   NSString *latestCorner=[a fixedRegionAtScreenPoint:a.latestDragPoint];
    BOOL changed=!NSEqualPoints(p,a.latestDragPoint)||option!=a.latestDragOption;
    BOOL sameCorner=cornerZone==latestCorner||[cornerZone isEqualToString:latestCorner];
    NSValue *v=zone?a.zones[zone]:nil;
@@ -317,7 +324,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  [self add:menu title:@"解除当前窗口绑定" action:@selector(unbind:) object:nil].enabled=self.permissionGranted;
  NSMenuItem *autoItem=[self add:menu title:@"拖入分区自动绑定" action:@selector(toggleAutoSnap:) object:nil];autoItem.state=self.autoSnap?NSControlStateValueOn:NSControlStateValueOff;autoItem.toolTip=@"仅控制普通区域自动绑定；左上角是独立的最大化落点";
  NSMenuItem *reassign=[self add:menu title:@"拖入其他分区自动换区" action:@selector(toggleAutoReassign:) object:nil];reassign.state=self.autoReassign?NSControlStateValueOn:NSControlStateValueOff;
- NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;fill.toolTip=@"仅控制普通落点；左上角固定区域始终最大化";
+ NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;fill.toolTip=@"控制普通分区落点的最大化方式；固定区域开启时独立生效";
+ NSMenuItem *fixed=[self add:menu title:@"移入固定区域时自动最大化" action:@selector(toggleMaximizeOnFixedRegion:) object:nil];fixed.state=self.maximizeOnFixedRegion?NSControlStateValueOn:NSControlStateValueOff;fixed.toolTip=@"默认开启；关闭时隐藏左上角色块并取消其专用最大化行为";
  if(self.permissionGranted){NSMenuItem *zoomStatus=[self add:menu title:@"分区双击控制：安全监听模式" action:nil object:nil];zoomStatus.enabled=NO;}
  if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
@@ -457,6 +465,12 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.maximizeOnPlacement=!self.maximizeOnPlacement;
  [NSUserDefaults.standardUserDefaults setBool:!self.maximizeOnPlacement forKey:@"disableMaximizeOnPlacement"];
  [self.manager setMaximizeOnPlacement:self.maximizeOnPlacement];[self cancelTracking];
+}
+- (void)toggleMaximizeOnFixedRegion:(id)sender{
+ self.maximizeOnFixedRegion=!self.maximizeOnFixedRegion;
+ [NSUserDefaults.standardUserDefaults setBool:!self.maximizeOnFixedRegion forKey:@"disableMaximizeOnFixedRegion"];
+ // Cancel pending drag/preview work before updating the visible hit targets.
+ [self cancelTracking];[self refreshMaximizeTargets];
 }
 - (void)toggleAutoReassign:(id)sender{self.autoReassign=!self.autoReassign;[NSUserDefaults.standardUserDefaults setBool:!self.autoReassign forKey:@"disableAutoReassign"];[self.manager setAutoReassign:self.autoReassign];[self cancelTracking];}
 - (void)togglePause:(id)sender{[self cancelLayoutEditing];self.paused=!self.paused;[self cancelTracking];[self.manager setPaused:self.paused||self.sleeping];[self reload];}
