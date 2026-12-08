@@ -423,7 +423,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  SZRect original,actual;if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){[self message:@"窗口不可移动或不可调整尺寸"];return;}
  // The placement frame may be smaller than the zone. Keep the zone as the
  // binding's constraint rectangle so future free resizing and reflow still work.
- SZRect desired=SZPlacementForZone(original,target,forceMaximize||self.maximizeNewPlacement);
+ SZRect desired=SZPlacementForZone(original,target,SZShouldMaximizePlacement(self.maximizeNewPlacement,forceMaximize));
  SZBinding *previous=[self binding:e];SZBinding *b=[SZBinding new];b.element=(AXUIElementRef)CFRetain(e);b.pid=pid;b.zone=zone;b.target=target;b.available=YES;b.lastFrame=original;
  if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.layoutPending=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
  if(!placeInZone(e,original,desired,target,&actual)){SZRect now;BOOL readable=frame(e,&now);if(readable)apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:readable&& (now.w>target.w+1||now.h>target.h+1)?[NSString stringWithFormat:@"应用尺寸 %.0f×%.0f 超过目标分区 %.0f×%.0f，换区失败",now.w,now.h,target.w,target.h]:@"换区失败：应用未接受目标位置，保留原绑定"];}else {previous.lastFrame=actual;[self message:@"窗口已换区"];}return;}
