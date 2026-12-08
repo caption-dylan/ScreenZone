@@ -19,7 +19,7 @@ double SZConfirmedDropScore(SZRect window,SZRect zone,double x,double y,bool pre
 bool SZIsTitlebarMove(SZRect start,SZRect current,double dx,double dy);
 double SZDropScore(SZRect window,SZRect zone,double x,double y,bool previous);
 bool SZPointInZone(SZRect zone,double x,double y);
-// Top-right, in top-left (Quartz/AX) coordinates; never overlaps divider hit strips.
+// Top-left, in top-left (Quartz/AX) coordinates; never overlaps divider hit strips.
 SZRect SZMaximizeTarget(SZRect zone);
 bool SZPointInMaximizeTarget(SZRect zone,double x,double y);
 bool SZAcceptDrop(bool bound,bool sameZone,bool cross,bool autoReassign,bool option,bool corner);
