@@ -70,22 +70,17 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  NSRect r=NSInsetRect(self.bounds,1.5,1.5);
  NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
  NSColor *color=self.active?[NSColor colorWithSRGBRed:.08 green:.78 blue:.32 alpha:1]:[NSColor colorWithSRGBRed:.95 green:.50 blue:.06 alpha:1];
- // Keep all effects inside the fixed hit rectangle.
- [NSGraphicsContext saveGraphicsState];
- NSShadow *shadow=[NSShadow new];shadow.shadowOffset=NSMakeSize(0,0);
- shadow.shadowBlurRadius=self.active?5:2;
- shadow.shadowColor=[(self.active?color:NSColor.blackColor) colorWithAlphaComponent:self.active?.50:.18];
- [shadow set];[[color colorWithAlphaComponent:self.active?1:.92] setFill];[outline fill];
- [NSGraphicsContext restoreGraphicsState];
- [[NSColor.whiteColor colorWithAlphaComponent:self.active?1:.92] setStroke];outline.lineWidth=self.active?2.2:1.2;[outline stroke];
+ // Identical translucent treatment in both states; only the fill hue changes.
+ [[color colorWithAlphaComponent:.35] setFill];[outline fill];
+ [[NSColor.whiteColor colorWithAlphaComponent:.45] setStroke];outline.lineWidth=1.2;[outline stroke];
  CGFloat x=NSMidX(r),y=NSMidY(r);
  NSBezierPath *glyph=[NSBezierPath bezierPath];
  [glyph moveToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];
  [glyph moveToPoint:NSMakePoint(x,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y)];
  [glyph moveToPoint:NSMakePoint(x,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y)];
  // The dark outline keeps the white glyph legible over bright window content.
- [[NSColor.blackColor colorWithAlphaComponent:self.active?.55:.35] setStroke];glyph.lineWidth=self.active?3:2.4;[glyph stroke];
- [NSColor.whiteColor setStroke];glyph.lineWidth=self.active?1.8:1.4;[glyph stroke];
+ [[NSColor.blackColor colorWithAlphaComponent:.25] setStroke];glyph.lineWidth=2.4;[glyph stroke];
+ [[NSColor.whiteColor colorWithAlphaComponent:.7] setStroke];glyph.lineWidth=1.4;[glyph stroke];
 }
 - (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
 @end
