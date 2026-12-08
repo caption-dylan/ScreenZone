@@ -111,7 +111,7 @@ bool SZPointInZone(SZRect z,double x,double y){
 }
 SZRect SZMaximizeTarget(SZRect z){
  if(!SZValid(z)||z.w<=16||z.h<=16)return (SZRect){0};
- double w=fmin(64,z.w-16),h=fmin(40,z.h-16);
+ double w=fmin(80,z.w-16),h=fmin(50,z.h-16);
  return (SZRect){z.x+8,z.y+8,w,h};
 }
 bool SZPointInMaximizeTarget(SZRect z,double x,double y){return SZPointInZone(SZMaximizeTarget(z),x,y);}

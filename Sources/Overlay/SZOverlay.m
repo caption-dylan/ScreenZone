@@ -65,21 +65,27 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 @end
 @implementation SZMaximizeTargetView
 - (void)drawRect:(NSRect)dirty{
- NSRect r=NSInsetRect(self.bounds,.75,.75);
+ // Clear the transparent backing before repainting to avoid retaining old color.
+ [NSColor.clearColor setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
+ NSRect r=NSInsetRect(self.bounds,1.5,1.5);
  NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
- // Warm amber at rest; vivid green on a confirmed drop. Distinct from the
- // ordinary blue/accent preview on both dark and light window backgrounds.
- NSColor *color=self.active?[NSColor colorWithSRGBRed:.06 green:.68 blue:.32 alpha:1]:[NSColor colorWithSRGBRed:.93 green:.47 blue:.04 alpha:1];
- [[color colorWithAlphaComponent:self.active?.98:.90] setFill];[outline fill];
- [[NSColor.whiteColor colorWithAlphaComponent:self.active?1:.85] setStroke];outline.lineWidth=self.active?2:1.25;[outline stroke];
+ NSColor *color=self.active?[NSColor colorWithSRGBRed:.08 green:.78 blue:.32 alpha:1]:[NSColor colorWithSRGBRed:.95 green:.50 blue:.06 alpha:1];
+ // Keep all effects inside the fixed hit rectangle.
+ [NSGraphicsContext saveGraphicsState];
+ NSShadow *shadow=[NSShadow new];shadow.shadowOffset=NSMakeSize(0,0);
+ shadow.shadowBlurRadius=self.active?5:2;
+ shadow.shadowColor=[(self.active?color:NSColor.blackColor) colorWithAlphaComponent:self.active?.50:.18];
+ [shadow set];[[color colorWithAlphaComponent:self.active?1:.92] setFill];[outline fill];
+ [NSGraphicsContext restoreGraphicsState];
+ [[NSColor.whiteColor colorWithAlphaComponent:self.active?1:.92] setStroke];outline.lineWidth=self.active?2.2:1.2;[outline stroke];
  CGFloat x=NSMidX(r),y=NSMidY(r);
  NSBezierPath *glyph=[NSBezierPath bezierPath];
  [glyph moveToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];
  [glyph moveToPoint:NSMakePoint(x,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y+6)];[glyph lineToPoint:NSMakePoint(x+6,y)];
  [glyph moveToPoint:NSMakePoint(x,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y-6)];[glyph lineToPoint:NSMakePoint(x-6,y)];
  // The dark outline keeps the white glyph legible over bright window content.
- [[NSColor.blackColor colorWithAlphaComponent:.45] setStroke];glyph.lineWidth=2.8;[glyph stroke];
- [[NSColor.whiteColor colorWithAlphaComponent:self.active?1:.95] setStroke];glyph.lineWidth=1.5;[glyph stroke];
+ [[NSColor.blackColor colorWithAlphaComponent:self.active?.55:.35] setStroke];glyph.lineWidth=self.active?3:2.4;[glyph stroke];
+ [NSColor.whiteColor setStroke];glyph.lineWidth=self.active?1.8:1.4;[glyph stroke];
 }
 - (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
 @end
@@ -99,7 +105,6 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 @property(nonatomic,strong) NSPanel *preview;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSPanel *> *maximizeTargets;
 @property(nonatomic,copy) NSString *activeCornerZone;
-- (void)highlightCorner:(NSString *)zone;
 @end
 @implementation SZOverlay
 - (instancetype)init{if((self=[super init])){_panels=[NSMutableDictionary dictionary];_maximizeTargets=[NSMutableDictionary dictionary];}return self;}
@@ -161,14 +166,13 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(self.activeCornerZone==zone||[self.activeCornerZone isEqualToString:zone])return;
  // Redraw only the old and new targets, never every panel per mouse sample.
  SZMaximizeTargetView *old=self.activeCornerZone?(SZMaximizeTargetView *)self.maximizeTargets[self.activeCornerZone].contentView:nil;
- old.active=NO;old.needsDisplay=YES;
+ old.active=NO;old.needsDisplay=YES;[old displayIfNeeded];
  self.activeCornerZone=zone;
  SZMaximizeTargetView *next=zone?(SZMaximizeTargetView *)self.maximizeTargets[zone].contentView:nil;
- next.active=YES;next.needsDisplay=YES;
+ next.active=YES;next.needsDisplay=YES;[next displayIfNeeded];
 }
 - (void)hideMaximizeTargets{[self highlightCorner:nil];for(NSPanel *p in self.maximizeTargets.allValues)[p orderOut:nil];[self.maximizeTargets removeAllObjects];}
-- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize cornerZone:(NSString *)cornerZone{
- [self highlightCorner:cornerZone];
+- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize{
  SZPreviewView *existing=(SZPreviewView *)self.preview.contentView;
  if(self.preview&&NSEqualRects(self.preview.frame,rect)&&existing.maximize==maximize)return;
  if(!self.preview){
@@ -182,6 +186,6 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(!NSEqualRects(self.preview.frame,rect))[self.preview setFrame:rect display:YES];
  [self.preview orderFrontRegardless];
 }
-- (void)hidePreview{[self highlightCorner:nil];[self.preview orderOut:nil];self.preview=nil;}
+- (void)hidePreview{[self.preview orderOut:nil];self.preview=nil;}
 - (void)clear{[self hidePreview];[self hideMaximizeTargets];for(NSPanel *p in self.panels.allValues){p.ignoresMouseEvents=YES;[p orderOut:nil];}[self.panels removeAllObjects];}
 @end

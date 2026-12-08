@@ -114,16 +114,20 @@ int main(void){
  }
  // Corner placement is explicit and independent of normal maximize-on-placement.
  SZRect hot=SZMaximizeTarget((SZRect){-900,-700,450,500});
- assert(SZRectNear(hot,(SZRect){-892,-692,64,40},0));
+ assert(SZRectNear(hot,(SZRect){-892,-692,80,50},0));
  assert(SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-892,-692));
- assert(SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-829,-653));
- assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-828,-692));
- assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-892,-652));
+ assert(SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-813,-643));
+ assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-812,-692));
+ assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-892,-642));
  assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-893,-692));
  assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-892,-693));
  // The previous top-right target is now an ordinary drop location.
  assert(!SZPointInMaximizeTarget((SZRect){-900,-700,450,500},-500,-680));
- assert(SZRectNear(SZMaximizeTarget((SZRect){100,200,160,120}),(SZRect){108,208,64,40},0));
+ assert(SZRectNear(SZMaximizeTarget((SZRect){100,200,160,120}),(SZRect){108,208,80,50},0));
+ // Newly enlarged area is now inside, with no invisible outer margin.
+ assert(SZPointInMaximizeTarget((SZRect){100,200,160,120},185,255));
+ assert(!SZPointInMaximizeTarget((SZRect){100,200,160,120},188,255));
+ assert(!SZPointInMaximizeTarget((SZRect){100,200,160,120},185,258));
  assert(!SZValid(SZMaximizeTarget((SZRect){0,0,10,10})));
  assert(SZAcceptDrop(true,true,false,false,false,true));
  assert(SZAcceptDrop(true,false,false,false,false,true));

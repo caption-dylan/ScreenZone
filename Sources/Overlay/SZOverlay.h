@@ -7,7 +7,9 @@
 - (void)hideMaximizeTargets;
 // The actual visible panel frame is the sole source of corner hit testing.
 - (NSString *)maximizeZoneAtScreenPoint:(NSPoint)point;
-- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize cornerZone:(NSString *)cornerZone;
+// Pointer feedback is independent of asynchronous AX preview eligibility.
+- (void)highlightCorner:(NSString *)zone;
+- (void)showPreview:(NSRect)rect maximize:(BOOL)maximize;
 - (void)hidePreview;
 - (void)clear;
 @end

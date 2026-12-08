@@ -214,7 +214,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 }
 - (void)cancelTracking{
  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;
- [self.overlay hidePreview];[self.manager cancelDrag];[self.manager cancelZoomVerification];
+ [self.overlay highlightCorner:nil];[self.overlay hidePreview];[self.manager cancelDrag];[self.manager cancelZoomVerification];
 }
 - (NSPoint)screenPointForEvent:(NSEvent *)event{
  // Global mouse events have no local window. Preserve the event's position
@@ -238,7 +238,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  if(event.type==NSEventTypeLeftMouseUp){
   BOOL active=self.trackingDrag;NSUInteger token=self.dragToken;
   BOOL zoom=self.zoomClick||(!active&&event.clickCount>=2);
-  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;[self.overlay hidePreview];
+  self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.dragToken++;[self.overlay highlightCorner:nil];[self.overlay hidePreview];
   if(zoom&&!self.layoutEditing&&!self.paused&&!self.sleeping&&self.permissionGranted&&self.zones.count){
    [self.manager verifyNativeZoomPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier];return;
   }
@@ -253,6 +253,9 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  // Coalesce, never discard the latest point while the AX worker is busy.
  self.latestDragPoint=[self screenPointForEvent:event];
  self.latestDragOption=(event.modifierFlags&NSEventModifierFlagOption)!=0;
+ // Immediate geometric hover feedback; AX may still reject a non-window drag.
+ // Only actual window movement validated by the manager can trigger placement.
+ [self.overlay highlightCorner:[self.overlay maximizeZoneAtScreenPoint:self.latestDragPoint]];
  [self requestDragSample];
 }
 - (void)requestDragSample{
@@ -273,7 +276,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
    NSValue *v=zone?a.zones[zone]:nil;
    if(v&&sameCorner){
     BOOL corner=[zone isEqualToString:cornerZone];
-    [a.overlay showPreview:v.rectValue maximize:SZShouldMaximizePlacement(a.maximizeOnPlacement,corner) cornerZone:corner?zone:nil];
+    [a.overlay showPreview:v.rectValue maximize:SZShouldMaximizePlacement(a.maximizeOnPlacement,corner)];
    }else[a.overlay hidePreview];
    // A final point received during the sample must be processed even if the
    // pointer stops there. One in-flight sample; no periodic idle polling.
