@@ -213,7 +213,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  self.permissionTimer.tolerance=.2;[NSRunLoop.mainRunLoop addTimer:self.permissionTimer forMode:NSRunLoopCommonModes];
 }
 - (void)refreshMaximizeTargets{
- if(self.maximizeOnFixedRegion&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.hidden&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
+ // hideLines controls divider panels only, not the independent maximize targets.
+ if(self.maximizeOnFixedRegion&&self.permissionGranted&&self.mouseUpMonitor&&!self.paused&&!self.sleeping&&!self.layoutEditing)[self.overlay showMaximizeTargets:self.zones];
  else [self.overlay hideMaximizeTargets];
 }
 - (NSString *)fixedRegionAtScreenPoint:(NSPoint)point{
@@ -329,7 +330,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  if(self.permissionGranted){NSMenuItem *zoomStatus=[self add:menu title:@"分区双击控制：安全监听模式" action:nil object:nil];zoomStatus.enabled=NO;}
  if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
- [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil];
+ [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil].toolTip=@"仅控制分割线显示与拖动，不影响固定最大化区域";
  [self add:menu title:@"刷新显示器及窗口" action:@selector(refresh:) object:nil];
  [menu addItem:NSMenuItem.separatorItem];[self add:menu title:@"退出 ScreenZone" action:@selector(quit:) object:nil];
 }
