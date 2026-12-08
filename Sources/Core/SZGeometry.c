@@ -7,6 +7,7 @@ SZRect SZClamp(SZRect w,SZRect z){
  w.x=fmax(z.x,fmin(w.x,z.x+z.w-w.w));w.y=fmax(z.y,fmin(w.y,z.y+z.h-w.h));return w;
 }
 bool SZShouldMaximizePlacement(bool maximizeOnPlacement,bool corner){return maximizeOnPlacement||corner;}
+bool SZShouldShowMaximizeTargets(bool enabled,bool hideDividers,bool confirmedDrag){return enabled&&(!hideDividers||confirmedDrag);}
 SZRect SZPlacementForZone(SZRect w,SZRect z,bool maximize){
  if(!SZValid(w)||!SZValid(z))return (SZRect){0};
  return maximize?z:SZClamp(w,z);

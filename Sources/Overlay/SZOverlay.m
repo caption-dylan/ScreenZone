@@ -100,6 +100,7 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 @property(nonatomic,strong) NSPanel *preview;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSPanel *> *maximizeTargets;
 @property(nonatomic,copy) NSString *activeCornerZone;
+@property(nonatomic) BOOL targetsVisible;
 @end
 @implementation SZOverlay
 - (instancetype)init{if((self=[super init])){_panels=[NSMutableDictionary dictionary];_maximizeTargets=[NSMutableDictionary dictionary];}return self;}
@@ -133,7 +134,7 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  }
  for(NSString *k in self.panels.allKeys)if([k hasPrefix:prefix]&&![keep containsObject:k]){NSPanel *panel=self.panels[k];panel.ignoresMouseEvents=YES;[panel orderOut:nil];[self.panels removeObjectForKey:k];}
 }
-- (void)showMaximizeTargets:(NSDictionary<NSString *,NSValue *> *)zones{
+- (void)configureMaximizeTargets:(NSDictionary<NSString *,NSValue *> *)zones visible:(BOOL)visible{
  [self hideMaximizeTargets];
  for(NSString *key in zones){
   NSRect zone=zones[key].rectValue;
@@ -145,14 +146,20 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
   p.ignoresMouseEvents=YES;p.opaque=NO;p.backgroundColor=NSColor.clearColor;p.hasShadow=NO;p.movable=NO;p.movableByWindowBackground=NO;p.hidesOnDeactivate=NO;p.level=NSFloatingWindowLevel+2;
   p.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
   p.contentView=[[SZMaximizeTargetView alloc]initWithFrame:NSMakeRect(0,0,hit.w,hit.h)];
-  [p setFrame:r display:YES];[p orderFrontRegardless];self.maximizeTargets[key]=p;
+  [p setFrame:r display:NO];self.maximizeTargets[key]=p;
  }
+ [self setMaximizeTargetsVisible:visible];
+}
+- (void)setMaximizeTargetsVisible:(BOOL)visible{
+ if(self.targetsVisible==visible)return;
+ self.targetsVisible=visible;
+ for(NSPanel *p in self.maximizeTargets.allValues){if(visible)[p orderFrontRegardless];else [p orderOut:nil];}
 }
 - (NSString *)maximizeZoneAtScreenPoint:(NSPoint)point{
  // AppKit screen points on both sides; no Quartz conversion or guessed hit box.
  for(NSString *key in self.maximizeTargets){
   NSPanel *p=self.maximizeTargets[key];
-  if(p.visible&&NSPointInRect(point,p.frame))return key;
+  if(NSPointInRect(point,p.frame))return key;
  }
  return nil;
 }
@@ -161,12 +168,12 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(self.activeCornerZone==zone||[self.activeCornerZone isEqualToString:zone])return;
  // Redraw only the old and new targets, never every panel per mouse sample.
  SZMaximizeTargetView *old=self.activeCornerZone?(SZMaximizeTargetView *)self.maximizeTargets[self.activeCornerZone].contentView:nil;
- old.active=NO;old.needsDisplay=YES;[old displayIfNeeded];
+ old.active=NO;old.needsDisplay=YES;if(self.targetsVisible)[old displayIfNeeded];
  self.activeCornerZone=zone;
  SZMaximizeTargetView *next=zone?(SZMaximizeTargetView *)self.maximizeTargets[zone].contentView:nil;
- next.active=YES;next.needsDisplay=YES;[next displayIfNeeded];
+ next.active=YES;next.needsDisplay=YES;if(self.targetsVisible)[next displayIfNeeded];
 }
-- (void)hideMaximizeTargets{[self highlightCorner:nil];for(NSPanel *p in self.maximizeTargets.allValues)[p orderOut:nil];[self.maximizeTargets removeAllObjects];}
+- (void)hideMaximizeTargets{[self setMaximizeTargetsVisible:NO];[self highlightCorner:nil];[self.maximizeTargets removeAllObjects];}
 - (void)showPreview:(NSRect)rect maximize:(BOOL)maximize{
  SZPreviewView *existing=(SZPreviewView *)self.preview.contentView;
  if(self.preview&&NSEqualRects(self.preview.frame,rect)&&existing.maximize==maximize)return;
