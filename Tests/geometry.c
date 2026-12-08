@@ -132,5 +132,18 @@ int main(void){
  assert(SZAcceptDrop(true,false,false,false,true,false));
  assert(SZAcceptDrop(true,false,true,false,false,false));
  assert(SZAcceptDrop(false,false,false,false,false,false));
+ for(int autoSnap=0;autoSnap<2;autoSnap++){
+  assert(SZAcceptAutomaticDrop(autoSnap!=0,false,false,false,false,false,true));
+  assert(SZAcceptAutomaticDrop(autoSnap!=0,true,true,false,false,false,true));
+  assert(SZAcceptAutomaticDrop(autoSnap!=0,true,false,false,false,false,true));
+  assert(SZAcceptAutomaticDrop(autoSnap!=0,false,false,false,false,false,false)==(autoSnap!=0));
+ }
+ SZRect moved={20,40,300,240},nativeResize={10,30,500,400},startMove={100,100,300,240};
+ assert(SZCornerMoveConfirmed(startMove,moved,-80,-60,true,false));
+ assert(SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,true,true));
+ assert(!SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,true,false));
+ assert(!SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,false,true));
+ assert(!SZCornerMoveConfirmed(startMove,startMove,-90,-70,true,true));
+ assert(!SZCornerMoveConfirmed(startMove,nativeResize,0,0,true,true));
  return 0;
 }
