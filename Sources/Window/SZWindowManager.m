@@ -416,14 +416,23 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   // Fixed region is an explicit command, separate from ordinary auto-binding.
   // Keep identity and the movement proof until this one release is processed.
   if(cornerZone&&self.gestureToken==token){
+   // Preserve the old constraint until explicit release verification completes,
+   // including the WindowServer-ID recovery path without an AX drag session.
+   self.crossReleasePending=YES;
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
     if(self.gestureToken!=token)return;
-    [self finishFixedRegion:cornerZone point:point drag:(drag&&self.drag==drag&&drag.token==token)?drag:nil];
+    BOOL handled=[self finishFixedRegion:cornerZone point:point drag:(drag&&self.drag==drag&&drag.token==token)?drag:nil];
+    // A failed explicit placement must not pull a genuinely crossed window
+    // back to its previous monitor.
+    if(!handled&&drag&&drag.crossConfirmed){
+     SZBinding *binding=[self binding:drag.element];NSString *destination=[self displayAt:point];
+     if(binding&&destination&&![[self displayForZone:binding.zone] isEqualToString:destination])[self remove:binding];
+    }
     self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
     [self completePendingInteraction];
    });return;
   }
-  if(cornerZone){[self message:@"固定区域已命中，但拖动会话已取消"];return;}
+  if(cornerZone){[self message:@"固定区域已命中，但拖动会话已取消"];[self completePendingInteraction];return;}
   if(!drag||drag.token!=token){
    if(self.gestureToken==token&&!self.managementPaused&&!self.liveActive&&AXIsProcessTrusted()){
     NSPoint start=self.gestureStart;pid_t pid=self.gesturePID;self.crossReleasePending=YES;
