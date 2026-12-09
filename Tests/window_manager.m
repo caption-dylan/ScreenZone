@@ -2,6 +2,46 @@
 #import "../Sources/Window/SZWindowManager.h"
 #import <stdio.h>
 
+// Stub only the AX execution boundary. Exercise the real manager queue and
+// endDragAt/cancelDrag ordering without accessing any desktop windows.
+@interface SZWindowManager (FixedReleaseTest)
+- (BOOL)finishFixedRegion:(NSString *)zone point:(NSPoint)point drag:(id)drag;
+@end
+@interface SZFixedReleaseTestManager:SZWindowManager
+@property(nonatomic) NSUInteger committedDrops;
+@property(nonatomic,copy) NSString *committedZone;
+@end
+@implementation SZFixedReleaseTestManager
+- (BOOL)finishFixedRegion:(NSString *)zone point:(NSPoint)point drag:(id)drag{
+ self.committedDrops++;self.committedZone=zone;return YES;
+}
+@end
+static BOOL testFixedRelease(void){
+ SZFixedReleaseTestManager *manager=[SZFixedReleaseTestManager new];
+ dispatch_queue_t queue=[manager valueForKey:@"queue"];
+ // Reproduce the race: release and immediately enqueue cleanup. The former
+ // 55ms dispatch_after returned before invoking the placement boundary.
+ for(NSUInteger i=1;i<=100;i++){
+  dispatch_sync(queue,^{[manager setValue:@(i) forKey:@"gestureToken"];});
+  [manager endDragAt:NSMakePoint(20,20) cornerZone:@"test/left" option:NO token:i];
+  [manager cancelDrag];
+  __block BOOL ok=NO;
+  dispatch_sync(queue,^{
+   ok=manager.committedDrops==i&&[manager.committedZone isEqualToString:@"test/left"]&&
+      [[manager valueForKey:@"gestureToken"] unsignedIntegerValue]==0&&
+      ![[manager valueForKey:@"crossReleasePending"] boolValue];
+  });
+  if(!ok){fprintf(stderr,"Fixed drop lost to post-release cancellation at iteration %lu\n",(unsigned long)i);return NO;}
+ }
+ // A gesture canceled BEFORE release must remain canceled.
+ dispatch_sync(queue,^{[manager setValue:@101 forKey:@"gestureToken"];});
+ [manager cancelDrag];
+ [manager endDragAt:NSMakePoint(20,20) cornerZone:@"test/left" option:NO token:101];
+ __block BOOL ok=NO;
+ dispatch_sync(queue,^{ok=manager.committedDrops==100;});
+ return ok;
+}
+
 // Read queue-owned state only after previously submitted commands have completed.
 // No AX permissions, windows, or active desktop are needed.
 static BOOL expectState(SZWindowManager *manager, dispatch_queue_t queue, BOOL expected){
@@ -31,7 +71,8 @@ int main(void){
   dispatch_sync(queue, ^{
    if([manager valueForKey:@"zoomBinding"]||[[manager valueForKey:@"gestureToken"] unsignedIntegerValue]!=0)abort();
   });
-  puts("Auto snap queue/state and unmatched zoom regression passed");
+  if(!testFixedRelease())return 1;
+  puts("Auto snap queue/state, unmatched zoom and fixed release ordering regressions passed");
  }
  return 0;
 }

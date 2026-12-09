@@ -265,7 +265,8 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   // Capture the final exact target BEFORE hiding markers or clearing tracking.
   // A fast corner drop can lose intermediate drag events; require significant
   // pointer displacement and let the AX manager verify actual window motion.
-  BOOL active=self.trackingDrag&&SZShouldFinishDrag(self.mouseDragged,cornerZone!=nil,p.x-self.mouseDownPoint.x,p.y-self.mouseDownPoint.y);
+  BOOL tracked=self.trackingDrag;
+  BOOL active=tracked&&SZShouldFinishDrag(self.mouseDragged,cornerZone!=nil,p.x-self.mouseDownPoint.x,p.y-self.mouseDownPoint.y);
   NSUInteger token=self.dragToken;
   BOOL zoom=self.zoomClick&&!active&&!self.mouseDragged&&event.clickCount==2;
   if(active&&cornerZone)self.fixedRegionStatus=@"已收到松手，正在验证窗口";
@@ -280,7 +281,9 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   if(active){
    [self.manager endDragAt:[self quartzPointForScreenPoint:p] cornerZone:cornerZone option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token];
   }
-  else [self.manager cancelDrag];return;
+  else if(tracked)[self.manager cancelDrag];
+  else [self.manager finishMouseInteraction];
+  return;
  }
  if(!self.trackingDrag)return;
  self.mouseDragged=YES;self.zoomClick=NO;
