@@ -127,7 +127,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic) NSPoint directStart;
 @property(nonatomic) NSUInteger dragToken;
 @property(nonatomic) NSTimeInterval lastDragSample;
-@property(nonatomic) NSPoint latestDragPoint;
+@property(nonatomic) NSPoint latestDragPoint,mouseDownPoint;
 @property(nonatomic) BOOL latestDragOption,windowDragConfirmed,mouseDragged;
 @property(nonatomic) BOOL permissionKnown,permissionGranted,layoutEditing;
 @property(nonatomic,strong) NSTimer *permissionTimer;
@@ -226,8 +226,10 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  [self.overlay highlightCorner:nil];[self.overlay hidePreview];[self.manager cancelDrag];[self.manager cancelZoomVerification];
 }
 - (NSPoint)screenPointForEvent:(NSEvent *)event{
- // Global mouse events have no local window. Preserve the event's position
- // (especially mouse-up), instead of reading a later cursor position.
+ // Global monitors may report a window-relative NSEvent location even when
+ // event.window is nil. Prefer the original Quartz event's global location.
+ CGEventRef cg=event.CGEvent;
+ if(cg){CGPoint q=CGEventGetLocation(cg);if(isfinite(q.x)&&isfinite(q.y))return NSMakePoint(q.x,self.primaryTop-q.y);}
  NSPoint p=event.locationInWindow;
  if(event.window)p=[event.window convertPointToScreen:p];
  if(!isfinite(p.x)||!isfinite(p.y))p=NSEvent.mouseLocation;
@@ -238,16 +240,22 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  if(event.type==NSEventTypeLeftMouseDown){
   [self cancelTracking];
   if(self.layoutEditing||self.paused||self.sleeping||!self.zones.count||!self.permissionGranted||!AXIsProcessTrusted())return;
-  // Capture the exact clicked window for possible native title-bar zoom.
-  // Double-clicking text must never trigger a focused-window fallback.
+  // A multi-click is only a zoom candidate until a real drag occurs.
+  // A second press followed by dragging is still a window drag.
   self.zoomClick=event.clickCount==2;
-  if(event.clickCount>2)return;
-  self.trackingDrag=!self.zoomClick;self.lastDragSample=0;
-  [self.manager beginDragAt:[self quartzPointForScreenPoint:[self screenPointForEvent:event]] fallbackPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier token:self.dragToken];return;
+  self.trackingDrag=YES;self.lastDragSample=0;
+  self.mouseDownPoint=[self screenPointForEvent:event];
+  [self.manager beginDragAt:[self quartzPointForScreenPoint:self.mouseDownPoint] fallbackPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier token:self.dragToken];return;
  }
  if(event.type==NSEventTypeLeftMouseUp){
-  BOOL active=self.trackingDrag&&self.mouseDragged;NSUInteger token=self.dragToken;
-  BOOL zoom=self.zoomClick&&!self.mouseDragged&&event.clickCount==2;
+  NSPoint p=[self screenPointForEvent:event];
+  NSString *cornerZone=self.trackingDrag?[self fixedRegionAtScreenPoint:p]:nil;
+  // Capture the final exact target BEFORE hiding markers or clearing tracking.
+  // A fast corner drop can lose intermediate drag events; require significant
+  // pointer displacement and let the AX manager verify actual window motion.
+  BOOL active=self.trackingDrag&&SZShouldFinishDrag(self.mouseDragged,cornerZone!=nil,p.x-self.mouseDownPoint.x,p.y-self.mouseDownPoint.y);
+  NSUInteger token=self.dragToken;
+  BOOL zoom=self.zoomClick&&!active&&!self.mouseDragged&&event.clickCount==2;
   self.trackingDrag=NO;self.samplePending=NO;self.zoomClick=NO;self.windowDragConfirmed=NO;self.mouseDragged=NO;self.dragToken++;
   if(self.hidden)[self.overlay setMaximizeTargetsVisible:NO];
   [self.overlay highlightCorner:nil];[self.overlay hidePreview];
@@ -255,14 +263,12 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
    [self.manager verifyNativeZoomToken:token];return;
   }
   if(active){
-   NSPoint p=[self screenPointForEvent:event];
-   [self.manager endDragAt:[self quartzPointForScreenPoint:p] cornerZone:[self fixedRegionAtScreenPoint:p] option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token];
+   [self.manager endDragAt:[self quartzPointForScreenPoint:p] cornerZone:cornerZone option:(event.modifierFlags&NSEventModifierFlagOption)!=0 token:token];
   }
   else [self.manager cancelDrag];return;
  }
- if(self.zoomClick){self.mouseDragged=YES;return;}
  if(!self.trackingDrag)return;
- self.mouseDragged=YES;
+ self.mouseDragged=YES;self.zoomClick=NO;
  if(!AXIsProcessTrusted()){[self cancelTracking];return;}
  // Coalesce, never discard the latest point while the AX worker is busy.
  self.latestDragPoint=[self screenPointForEvent:event];

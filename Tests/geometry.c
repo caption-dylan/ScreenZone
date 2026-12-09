@@ -115,6 +115,14 @@ int main(void){
  // Visibility is independent of the configured hit geometry.
  for(int enabled=0;enabled<2;enabled++)for(int hidden=0;hidden<2;hidden++)for(int drag=0;drag<2;drag++)
   assert(SZShouldShowMaximizeTargets(enabled!=0,hidden!=0,drag!=0)==(enabled&&(!hidden||drag)));
+ // Mouse-up must not confuse a click with an explicit corner drop.
+ assert(SZShouldFinishDrag(true,false,0,0));
+ assert(SZShouldFinishDrag(true,true,2,2));
+ assert(SZShouldFinishDrag(false,true,8,0));
+ assert(SZShouldFinishDrag(false,true,-6,-6));
+ assert(!SZShouldFinishDrag(false,true,0,0));
+ assert(!SZShouldFinishDrag(false,true,3,4));
+ assert(!SZShouldFinishDrag(false,false,100,100));
  // Corner placement is explicit and independent of normal maximize-on-placement.
  SZRect hot=SZMaximizeTarget((SZRect){-900,-700,450,500});
  assert(SZRectNear(hot,(SZRect){-892,-692,80,50},0));
