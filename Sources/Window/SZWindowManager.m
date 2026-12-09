@@ -151,10 +151,14 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic) CGFloat primaryTop;
 @property(nonatomic) NSPoint gestureStart;
 @property(nonatomic) pid_t gesturePID;
+@property(nonatomic) CGWindowID gestureWindowID;
+@property(nonatomic) SZRect gestureWindowFrame;
 @property(nonatomic) NSUInteger gestureToken;
 @property(nonatomic) BOOL crossReleasePending;
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize;
 - (void)completePendingInteraction;
+- (BOOL)finishFixedRegion:(NSString *)zone point:(NSPoint)point drag:(SZDragSession *)drag;
+- (AXUIElementRef)copyVerifiedFixedRegionWindowAt:(NSPoint)point CF_RETURNS_RETAINED;
 - (void)verifyCornerPlacement:(SZBinding *)b;
 - (NSString *)dropZoneForDrag:(SZDragSession *)drag point:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option moving:(BOOL *)moving;
 - (void)event:(AXUIElementRef)element destroyed:(BOOL)destroyed;
@@ -280,20 +284,22 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
 - (void)setAutoReassign:(BOOL)enabled{dispatch_async(self.queue,^{self.automaticReassignment=enabled;});}
 - (void)setMaximizeOnPlacement:(BOOL)enabled{dispatch_async(self.queue,^{self.maximizeNewPlacement=enabled;});}
 - (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token{
- dispatch_async(self.queue,^{
-  self.drag=nil;self.crossReleasePending=NO;self.gestureStart=point;self.gesturePID=pid;self.gestureToken=token;
-  if(self.managementPaused||self.liveActive||!self.dragZones.count||!AXIsProcessTrusted())return;
-  // Snapshot the frontmost regular window under the original click before slower AX traversal.
-  // Owner PID/bounds only; overlays and non-window layers are excluded.
-  SZRect hitFrame={0};pid_t hitPID=0;
+ // Capture WindowServer identity and original bounds before the AX queue can
+ // be delayed by previous window corrections. This moves the existing one
+ // metadata scan to mouse-down, rather than adding another scan per click.
+ SZRect hitFrame={0};pid_t hitPID=0;CGWindowID hitID=kCGNullWindowID;
   for(NSDictionary *info in visibleWindowMetadata()){
    pid_t owner=[info[(__bridge NSString *)kCGWindowOwnerPID] intValue];
    if(owner<=0||owner==getpid()||[info[(__bridge NSString *)kCGWindowLayer] intValue]!=0)continue;
    NSDictionary *bounds=info[(__bridge NSString *)kCGWindowBounds];CGRect rect;
    if(!bounds||!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&rect))continue;
    SZRect r={rect.origin.x,rect.origin.y,rect.size.width,rect.size.height};
-   if(SZPointInZone(r,point.x,point.y)){hitFrame=r;hitPID=owner;break;}
-  }
+   if(SZPointInZone(r,point.x,point.y)){hitFrame=r;hitPID=owner;hitID=[info[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];break;}
+ }
+ dispatch_async(self.queue,^{
+  self.drag=nil;self.crossReleasePending=NO;self.gestureStart=point;self.gesturePID=hitPID?:pid;self.gestureToken=token;
+  self.gestureWindowID=hitID;self.gestureWindowFrame=hitFrame;
+  if(self.managementPaused||self.liveActive||!self.dragZones.count||!AXIsProcessTrusted())return;
   AXUIElementRef element=windowAtPoint(point,hitPID?:pid);
   if(!element&&hitPID&&point.y-hitFrame.y<=70)element=focused(hitPID);
   if(!element)return;
@@ -321,7 +327,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  BOOL cross=[self crossMove:drag current:current point:point];drag.crossConfirmed=cross;
  if(cornerZone&&!self.dragZones[cornerZone])cornerZone=nil;
  BOOL cornerMove=cornerZone&&SZCornerMoveConfirmed(drag.initial,current,dx,dy,drag.titlebarStart,drag.movementConfirmed);
- if(SZIsWindowMove(drag.initial,current,dx,dy)||(drag.titlebarStart&&SZIsTitlebarMove(drag.initial,current,dx,dy)))drag.movementConfirmed=YES;
+ if(cross||SZIsWindowMove(drag.initial,current,dx,dy)||(drag.titlebarStart&&SZIsTitlebarMove(drag.initial,current,dx,dy)))drag.movementConfirmed=YES;
  // Explicit target wins, but still requires real window movement.
  if(cornerZone&&(cross||cornerMove)){if(moving)*moving=YES;return cornerZone;}
  if(!cross&&(fabs(current.w-drag.initial.w)>3||fabs(current.h-drag.initial.h)>3))return nil;
@@ -355,9 +361,78 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(zone,moving);});
  });
 }
+// Recover only the original WindowServer ID, never an arbitrary focused app.
+// This also handles an unbound window that moved before AX hit testing finished.
+- (AXUIElementRef)copyVerifiedFixedRegionWindowAt:(NSPoint)point{
+ if(self.gestureWindowID==kCGNullWindowID||!SZValid(self.gestureWindowFrame))return NULL;
+ NSPoint start=self.gestureStart;SZRect before=self.gestureWindowFrame;
+ BOOL titlebar=SZPointInZone(before,start.x,start.y)&&start.y-before.y<=fmin(70,before.h);
+ if(!titlebar)return NULL;
+ NSArray *windows=visibleWindowMetadata();SZRect now={0};
+ for(NSDictionary *info in windows){
+  if([info[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]!=self.gestureWindowID||
+     [info[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=self.gesturePID||
+     [info[(__bridge NSString *)kCGWindowLayer] intValue]!=0)continue;
+  NSDictionary *bounds=info[(__bridge NSString *)kCGWindowBounds];CGRect r;
+  if(bounds&&CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&r))now=(SZRect){r.origin.x,r.origin.y,r.size.width,r.size.height};
+  break;
+ }
+ BOOL moved=SZCornerMoveConfirmed(before,now,point.x-start.x,point.y-start.y,true,false);
+ NSString *source=[self displayAt:start],*destination=[self displayAt:point];
+ if(!moved&&source&&destination&&![source isEqualToString:destination])
+  moved=SZIsCrossDisplayMove(before,now,convert(self.displayFrames[source].rectValue,self.primaryTop),convert(self.displayFrames[destination].rectValue,self.primaryTop),start.x,start.y,point.x,point.y);
+ if(!moved||!visibleGeometry(windows,self.gesturePID,now))return NULL;
+ NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:self.gesturePID];
+ if(!app.active||app.hidden||app.terminated)return NULL;
+ AXUIElementRef e=focused(self.gesturePID);SZRect actual;
+ if(e&&frame(e,&actual)&&SZRectNear(actual,now,3)&&ordinary(e))return e;
+ if(e)CFRelease(e);return NULL;
+}
+- (BOOL)finishFixedRegion:(NSString *)zone point:(NSPoint)point drag:(SZDragSession *)drag{
+ NSValue *value=self.dragZones[zone];
+ if(!value||self.managementPaused||self.liveActive||!AXIsProcessTrusted()){
+  [self message:@"固定区域最大化未执行：区域或辅助功能权限不可用"];return NO;
+ }
+ if(CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonLeft)){
+  [self message:@"固定区域最大化未执行：检测到新的鼠标按下"];return NO;
+ }
+ AXUIElementRef e=NULL;pid_t pid=0;
+ if(drag&&[[self dropZoneForDrag:drag point:point cornerZone:zone option:NO moving:NULL] isEqualToString:zone]){
+  NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:drag.pid];
+  AXUIElementRef current=focused(drag.pid);
+  BOOL same=app.active&&!app.hidden&&!app.terminated&&current&&CFEqual(current,drag.element);
+  if(current)CFRelease(current);
+  if(same){e=(AXUIElementRef)CFRetain(drag.element);pid=drag.pid;}
+  else{[self message:@"固定区域最大化未执行：拖动窗口已失去焦点"];return NO;}
+ }
+ if(!e){e=[self copyVerifiedFixedRegionWindowAt:point];pid=self.gesturePID;}
+ if(!e){[self message:@"固定区域已命中，但未确认原窗口移动或窗口身份"];return NO;}
+ [self bindElement:e pid:pid zone:zone target:convert(value.rectValue,self.primaryTop) forceMaximize:YES];
+ CFRelease(e);return YES;
+}
 - (void)endDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token{
  dispatch_async(self.queue,^{
   SZDragSession *drag=self.drag;
+  // Fixed region is an explicit command, separate from ordinary auto-binding.
+  // Keep identity and the movement proof until this one release is processed.
+  if(cornerZone&&self.gestureToken==token){
+   // Preserve the old constraint until explicit release verification completes,
+   // including the WindowServer-ID recovery path without an AX drag session.
+   self.crossReleasePending=YES;
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
+    if(self.gestureToken!=token)return;
+    BOOL handled=[self finishFixedRegion:cornerZone point:point drag:(drag&&self.drag==drag&&drag.token==token)?drag:nil];
+    // A failed explicit placement must not pull a genuinely crossed window
+    // back to its previous monitor.
+    if(!handled&&drag&&drag.crossConfirmed){
+     SZBinding *binding=[self binding:drag.element];NSString *destination=[self displayAt:point];
+     if(binding&&destination&&![[self displayForZone:binding.zone] isEqualToString:destination])[self remove:binding];
+    }
+    self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
+    [self completePendingInteraction];
+   });return;
+  }
+  if(cornerZone){[self message:@"固定区域已命中，但拖动会话已取消"];[self completePendingInteraction];return;}
   if(!drag||drag.token!=token){
    if(self.gestureToken==token&&!self.managementPaused&&!self.liveActive&&AXIsProcessTrusted()){
     NSPoint start=self.gestureStart;pid_t pid=self.gesturePID;self.crossReleasePending=YES;
@@ -454,7 +529,17 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  if(previous){SZRect before=previous.target;NSString *oldZone=previous.zone;BOOL oldAvailable=previous.available,oldUnsupported=previous.unsupported;previous.generation++;previous.scheduled=NO;previous.target=target;previous.zone=zone;previous.available=YES;previous.unsupported=NO;previous.layoutPending=NO;previous.pendingInteraction=NO;previous.retryCount=0;previous.deferredChecks=0;
  if(!placeInZone(e,original,desired,target,maximize,&actual)){SZRect now;BOOL readable=frame(e,&now);if(readable)apply(e,now,original);previous.target=before;previous.zone=oldZone;previous.available=oldAvailable;previous.unsupported=oldUnsupported;previous.pendingInteraction=YES;[self message:readable&& (now.w>target.w+1||now.h>target.h+1)?[NSString stringWithFormat:@"应用尺寸 %.0f×%.0f 超过目标分区 %.0f×%.0f，换区失败",now.w,now.h,target.w,target.h]:@"换区失败：应用未接受目标位置，保留原绑定"];}else {previous.lastFrame=actual;if(forceMaximize)[self verifyCornerPlacement:previous];[self message:maximize&&!SZRectNear(actual,target,1)?@"应用未接受完整分区尺寸，已保留分区内可用尺寸":forceMaximize?@"窗口已最大化到分区":@"窗口已换区"];}return;}
  [self.bindings addObject:b];
- if(![self observe:b]){[self remove:b];[self message:@"窗口缺少必要的 AX 通知，未绑定"];return;}
+ if(![self observe:b]){
+  [self remove:b];
+  // Explicit maximize is useful even for apps that refuse AX notifications.
+  // Do not pretend to retain a binding without the required observer.
+  if(forceMaximize){
+   BOOL placed=placeInZone(e,original,desired,target,YES,&actual);
+   if(!placed){SZRect now;if(frame(e,&now))apply(e,now,original);}
+   [self message:placed&&SZRectNear(actual,target,1)?@"固定区域已最大化（应用不支持持续绑定）":placed?@"固定区域已调整（应用限制尺寸，未绑定）":@"固定区域最大化失败：应用拒绝调整尺寸"];
+  }else [self message:@"窗口缺少必要的 AX 通知，未绑定"];
+  return;
+ }
  if(!placeInZone(e,original,desired,target,maximize,&actual)){
  SZRect now;BOOL readable=frame(e,&now);if(readable)apply(e,now,original);[self remove:b];[self message:readable&&(now.w>target.w+1||now.h>target.h+1)?[NSString stringWithFormat:@"应用尺寸 %.0f×%.0f 超过目标分区 %.0f×%.0f，未绑定",now.w,now.h,target.w,target.h]:@"应用未接受目标位置，未绑定"];return;}
  b.lastFrame=actual;if(forceMaximize)[self verifyCornerPlacement:b];[self message:maximize&&!SZRectNear(actual,target,1)?@"应用未接受完整分区尺寸，已保留分区内可用尺寸":forceMaximize?@"窗口已最大化到分区":@"窗口已绑定"];

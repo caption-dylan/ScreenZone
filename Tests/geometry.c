@@ -157,8 +157,10 @@ int main(void){
  assert(SZCornerMoveConfirmed(startMove,moved,-80,-60,true,false));
  assert(SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,true,true));
  assert(!SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,true,false));
- assert(!SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,false,true));
- assert(!SZCornerMoveConfirmed(startMove,startMove,-90,-70,true,true));
+ assert(SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,false,true));
+ assert(SZCornerMoveConfirmed(startMove,startMove,-90,-70,true,true));
+ assert(!SZCornerMoveConfirmed(startMove,startMove,-90,-70,true,false));
+ assert(!SZCornerMoveConfirmed(startMove,nativeResize,-90,-70,false,false));
  assert(!SZCornerMoveConfirmed(startMove,nativeResize,0,0,true,true));
  return 0;
 }

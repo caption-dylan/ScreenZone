@@ -128,8 +128,9 @@ bool SZAcceptAutomaticDrop(bool autoSnap,bool bound,bool sameZone,bool cross,boo
 bool SZCornerMoveConfirmed(SZRect start,SZRect current,double dx,double dy,bool titlebarStart,bool confirmed){
  if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
  if(SZIsWindowMove(start,current,dx,dy)||(titlebarStart&&SZIsTitlebarMove(start,current,dx,dy)))return true;
- // Native edge tiling may change size after a real titlebar translation.
- return titlebarStart&&confirmed&&hypot(dx,dy)>=8&&hypot(current.x-start.x,current.y-start.y)>=6;
+ // Once real window translation has been proven in this same gesture, native
+ // edge tiling or a snap back to the original frame must not erase that proof.
+ return confirmed&&hypot(dx,dy)>=8;
 }
 bool SZIsWindowMove(SZRect start,SZRect current,double dx,double dy){
  if(!SZValid(start)||!SZValid(current)||!isfinite(dx)||!isfinite(dy))return false;
