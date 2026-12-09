@@ -417,23 +417,22 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
   // Fixed region is an explicit command, separate from ordinary auto-binding.
   // Keep identity and the movement proof until this one release is processed.
   if(cornerZone&&self.gestureToken==token){
-   // Preserve the old constraint until explicit release verification completes,
-   // including the WindowServer-ID recovery path without an AX drag session.
+   // A released explicit drop is a committed command. Complete validation
+   // and placement in this queue turn, before another queued mouse event
+   // can clear the captured window or its token. Native snap read-back is
+   // handled separately by verifyCornerPlacement, not by delaying the drop.
    self.crossReleasePending=YES;
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
-    if(self.gestureToken!=token){[self fixedRegionMessage:@"释放后会话被取消，未执行最大化"];return;}
-    self.fixedRegionReporting=YES;
-    BOOL handled=[self finishFixedRegion:cornerZone point:point drag:(drag&&self.drag==drag&&drag.token==token)?drag:nil];
-    self.fixedRegionReporting=NO;
-    // A failed explicit placement must not pull a genuinely crossed window
-    // back to its previous monitor.
-    if(!handled&&drag&&drag.crossConfirmed){
-     SZBinding *binding=[self binding:drag.element];NSString *destination=[self displayAt:point];
-     if(binding&&destination&&![[self displayForZone:binding.zone] isEqualToString:destination])[self remove:binding];
-    }
-    self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
-    [self completePendingInteraction];
-   });return;
+   self.fixedRegionReporting=YES;
+   BOOL handled=[self finishFixedRegion:cornerZone point:point drag:(drag&&drag.token==token)?drag:nil];
+   self.fixedRegionReporting=NO;
+   // A failed explicit placement must not pull a genuinely crossed window
+   // back to its previous monitor.
+   if(!handled&&drag&&drag.crossConfirmed){
+    SZBinding *binding=[self binding:drag.element];NSString *destination=[self displayAt:point];
+    if(binding&&destination&&![[self displayForZone:binding.zone] isEqualToString:destination])[self remove:binding];
+   }
+   self.drag=nil;self.gestureToken=0;self.crossReleasePending=NO;
+   [self completePendingInteraction];return;
   }
   if(cornerZone){[self fixedRegionMessage:@"已收到松手，但 AX 拖动会话已取消"];[self completePendingInteraction];return;}
   if(!drag||drag.token!=token){
