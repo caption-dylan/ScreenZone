@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 @interface SZWindowManager : NSObject
 @property(nonatomic,copy) void(^report)(NSString *);
+@property(nonatomic,copy) void(^fixedRegionReport)(NSString *);
 - (void)bindPID:(pid_t)pid zone:(NSString *)zone frame:(NSRect)frame primaryTop:(CGFloat)top;
 - (void)maximizePID:(pid_t)pid;
 - (void)unbindPID:(pid_t)pid;
