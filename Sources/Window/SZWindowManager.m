@@ -154,7 +154,7 @@ static BOOL readVisibleBinding(SZBinding *b,NSArray *windows,SZRect *r){
 @property(nonatomic) CGWindowID gestureWindowID;
 @property(nonatomic) SZRect gestureWindowFrame;
 @property(nonatomic) NSUInteger gestureToken;
-@property(nonatomic) BOOL crossReleasePending;
+@property(nonatomic) BOOL crossReleasePending,fixedRegionReporting;
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize;
 - (void)completePendingInteraction;
 - (BOOL)finishFixedRegion:(NSString *)zone point:(NSPoint)point drag:(SZDragSession *)drag;
@@ -169,7 +169,8 @@ static void callback(AXObserverRef o,AXUIElementRef e,CFStringRef n,void *contex
 static const CFStringRef *notifications(void){static const CFStringRef values[]={CFSTR("AXMoved"),CFSTR("AXResized"),CFSTR("AXUIElementDestroyed"),CFSTR("AXWindowMiniaturized"),CFSTR("AXWindowDeminiaturized")};return values;}
 @implementation SZWindowManager
 - (instancetype)init{if((self=[super init])){_queue=dispatch_queue_create("ScreenZone.AX",DISPATCH_QUEUE_SERIAL);_bindings=[NSMutableArray array];_observers=[NSMutableDictionary dictionary];_automaticReassignment=YES;_maximizeNewPlacement=YES;_autoSnapEnabled=YES;}return self;}
-- (void)message:(NSString *)s{dispatch_async(dispatch_get_main_queue(),^{if(self.report)self.report(s);});}
+- (void)message:(NSString *)s{BOOL fixed=self.fixedRegionReporting;dispatch_async(dispatch_get_main_queue(),^{if(self.report)self.report(s);if(fixed&&self.fixedRegionReport)self.fixedRegionReport(s);});}
+- (void)fixedRegionMessage:(NSString *)s{dispatch_async(dispatch_get_main_queue(),^{if(self.fixedRegionReport)self.fixedRegionReport(s);});}
 - (SZBinding *)binding:(AXUIElementRef)e{for(SZBinding *b in self.bindings)if(CFEqual(b.element,e))return b;return nil;}
 - (void)remove:(SZBinding *)b{if(self.zoomBinding==b){self.zoomEpoch++;self.zoomBinding=nil;}b.generation++;SZPIDObserver *o=self.observers[@(b.pid)];if(o)for(int i=0;i<5;i++)AXObserverRemoveNotification(o.observer,b.element,notifications()[i]);[self.bindings removeObjectIdenticalTo:b];BOOL used=NO;for(SZBinding *x in self.bindings)if(x.pid==b.pid)used=YES;if(!used)[self.observers removeObjectForKey:@(b.pid)];}
 - (BOOL)observe:(SZBinding *)b{SZPIDObserver *o=self.observers[@(b.pid)];if(!o){AXObserverRef ref=NULL;if(AXObserverCreate(b.pid,callback,&ref)!=kAXErrorSuccess)return NO;o=[SZPIDObserver new];o.observer=ref;self.observers[@(b.pid)]=o;CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(ref),kCFRunLoopCommonModes);}
@@ -420,8 +421,10 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
    // including the WindowServer-ID recovery path without an AX drag session.
    self.crossReleasePending=YES;
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,55*NSEC_PER_MSEC),self.queue,^{
-    if(self.gestureToken!=token)return;
+    if(self.gestureToken!=token){[self fixedRegionMessage:@"释放后会话被取消，未执行最大化"];return;}
+    self.fixedRegionReporting=YES;
     BOOL handled=[self finishFixedRegion:cornerZone point:point drag:(drag&&self.drag==drag&&drag.token==token)?drag:nil];
+    self.fixedRegionReporting=NO;
     // A failed explicit placement must not pull a genuinely crossed window
     // back to its previous monitor.
     if(!handled&&drag&&drag.crossConfirmed){
@@ -432,7 +435,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
     [self completePendingInteraction];
    });return;
   }
-  if(cornerZone){[self message:@"固定区域已命中，但拖动会话已取消"];[self completePendingInteraction];return;}
+  if(cornerZone){[self fixedRegionMessage:@"已收到松手，但 AX 拖动会话已取消"];[self completePendingInteraction];return;}
   if(!drag||drag.token!=token){
    if(self.gestureToken==token&&!self.managementPaused&&!self.liveActive&&AXIsProcessTrusted()){
     NSPoint start=self.gestureStart;pid_t pid=self.gesturePID;self.crossReleasePending=YES;
@@ -519,7 +522,7 @@ static const CFStringRef *notifications(void){static const CFStringRef values[]=
  [self bindElement:e pid:pid zone:zone target:convert(r,top) forceMaximize:NO];CFRelease(e);
  });}
 - (void)bindElement:(AXUIElementRef)e pid:(pid_t)pid zone:(NSString *)zone target:(SZRect)target forceMaximize:(BOOL)forceMaximize{
- if(self.managementPaused||self.liveActive||![self authorized])return;
+ if(self.managementPaused||self.liveActive||![self authorized]){if(forceMaximize)[self message:@"固定区域最大化未执行：窗口管理暂停或权限不可用"];return;}
  SZRect original,actual;if(!SZValid(target)||!ordinary(e)||!frame(e,&original)){[self message:@"窗口不可移动或不可调整尺寸"];return;}
  // The placement frame may be smaller than the zone. Keep the zone as the
  // binding's constraint rectangle so future free resizing and reflow still work.
