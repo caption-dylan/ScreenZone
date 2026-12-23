@@ -47,3 +47,6 @@ DMG: `bash Scripts/package.sh`。也可以直接打开 ScreenZone.xcodeproj。�
 `cc -std=c11 -Wall -Wextra -Werror Tests/geometry.c Sources/Core/SZGeometry.c -lm -o /tmp/sz-test && /tmp/sz-test`
 
 见 [实机验收清单](Docs/Validation.md)。不要求屏幕录制、网络、管理员权限或关闭 SIP。
+
+### 性能诊断
+菜单「复制性能诊断统计」提供自启动以来的轻量计数，可与其他应用（例如 ProjectManager）的性能日志按同一测试轮次对照。普通鼠标点击不进行 AX 元素命中查询，拖动预览基于原始 WindowServer ID 的几何采样，释放时才验证 AX 窗口身份。无法安全确认窗口身份的极快手势可能不落位，可改用手动分配。完整验收步骤见 [Docs/Validation.md](Docs/Validation.md)。

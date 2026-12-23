@@ -1,4 +1,7 @@
 #import <AppKit/AppKit.h>
+// Lightweight, process-lifetime counters; snapshot only on user request.
+FOUNDATION_EXPORT void SZRecordMouseCallback(NSTimeInterval elapsed);
+FOUNDATION_EXPORT NSString *SZPerformanceSummary(void);
 @interface SZWindowManager : NSObject
 @property(nonatomic,copy) void(^report)(NSString *);
 @property(nonatomic,copy) void(^fixedRegionReport)(NSString *);

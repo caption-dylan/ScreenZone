@@ -115,6 +115,13 @@ int main(void){
  // Visibility is independent of the configured hit geometry.
  for(int enabled=0;enabled<2;enabled++)for(int hidden=0;hidden<2;hidden++)for(int drag=0;drag<2;drag++)
   assert(SZShouldShowMaximizeTargets(enabled!=0,hidden!=0,drag!=0)==(enabled&&(!hidden||drag)));
+ // Tiny pointer motion from clicks must not schedule metadata samples.
+ assert(!SZShouldSampleGesture(0,0,false));
+ assert(!SZShouldSampleGesture(3,4,false));
+ assert(SZShouldSampleGesture(8,0,false));
+ assert(SZShouldSampleGesture(-6,-6,false));
+ assert(SZShouldSampleGesture(0,0,true));
+ assert(!SZShouldSampleGesture(NAN,0,true));
  // Mouse-up must not confuse a click with an explicit corner drop.
  assert(SZShouldFinishDrag(true,false,0,0));
  assert(SZShouldFinishDrag(true,true,2,2));

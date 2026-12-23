@@ -8,6 +8,9 @@ SZRect SZClamp(SZRect w,SZRect z){
 }
 bool SZShouldMaximizePlacement(bool maximizeOnPlacement,bool corner){return maximizeOnPlacement||corner;}
 bool SZShouldShowMaximizeTargets(bool enabled,bool hideDividers,bool confirmedDrag){return enabled&&(!hideDividers||confirmedDrag);}
+bool SZShouldSampleGesture(double dx,double dy,bool confirmed){
+ return isfinite(dx)&&isfinite(dy)&&(confirmed||hypot(dx,dy)>=8);
+}
 bool SZShouldFinishDrag(bool receivedDrag,bool corner,double dx,double dy){return receivedDrag||(corner&&isfinite(dx)&&isfinite(dy)&&hypot(dx,dy)>=8);}
 SZRect SZPlacementForZone(SZRect w,SZRect z,bool maximize){
  if(!SZValid(w)||!SZValid(z))return (SZRect){0};

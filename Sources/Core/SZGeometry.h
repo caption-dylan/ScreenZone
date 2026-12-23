@@ -11,6 +11,7 @@ bool SZShouldMaximizePlacement(bool maximizeOnPlacement,bool corner);
 bool SZShouldShowMaximizeTargets(bool enabled,bool hideDividers,bool confirmedDrag);
 // Permit a missing intermediate drag event only for a displaced explicit corner drop.
 // This is a release candidate, not proof of window movement; AX must still validate it.
+bool SZShouldSampleGesture(double dx,double dy,bool confirmed);
 bool SZShouldFinishDrag(bool receivedDrag,bool corner,double dx,double dy);
 SZRect SZConstrainInteraction(SZRect previous,SZRect window,SZRect zone);
 // Reflow a window when its assigned zone changes, preserving edge anchors and free sizes.

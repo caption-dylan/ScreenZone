@@ -128,6 +128,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 @property(nonatomic) NSPoint directStart;
 @property(nonatomic) NSUInteger dragToken;
 @property(nonatomic) NSTimeInterval lastDragSample;
+@property(nonatomic) CGFloat cachedPrimaryTop;
 @property(nonatomic) NSPoint latestDragPoint,mouseDownPoint;
 @property(nonatomic) BOOL latestDragOption,windowDragConfirmed,mouseDragged;
 @property(nonatomic) BOOL permissionKnown,permissionGranted,layoutEditing;
@@ -194,10 +195,14 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 }
 - (void)installGlobalMouseMonitor{
  if(self.mouseUpMonitor){[NSEvent removeMonitor:self.mouseUpMonitor];self.mouseUpMonitor=nil;}
- if(!self.permissionGranted)return;
+ if(!self.permissionGranted||self.paused||self.sleeping)return;
  NSEventMask mask=NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp;
  __weak SZApp *weak=self;
- self.mouseUpMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *event){[weak handleMouse:event];}];
+ self.mouseUpMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *event){
+  NSTimeInterval started=NSProcessInfo.processInfo.systemUptime;
+  [weak handleMouse:event];
+  SZRecordMouseCallback(NSProcessInfo.processInfo.systemUptime-started);
+ }];
 }
 - (void)updatePermission{
  BOOL granted=AXIsProcessTrusted();
@@ -208,7 +213,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   if(granted){self.status=@"辅助功能已授权，窗口管理可用";[self.manager checkPID:self.lastPID];}
   else{self.status=@"辅助功能未授权";if(self.layoutEditing)[self cancelLayoutEditing];}
   self.item.button.toolTip=self.status;[self refreshMaximizeTargets];
- }else if(granted&&!self.mouseUpMonitor){[self installGlobalMouseMonitor];if(self.mouseUpMonitor)[self refreshMaximizeTargets];}
+ }else if(granted&&!self.paused&&!self.sleeping&&!self.mouseUpMonitor){[self installGlobalMouseMonitor];if(self.mouseUpMonitor)[self refreshMaximizeTargets];}
  if(granted&&self.permissionTimer){[self.permissionTimer invalidate];self.permissionTimer=nil;}
 }
 - (void)permissionTick:(NSTimer *)timer{
@@ -241,23 +246,23 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  // Global monitors may report a window-relative NSEvent location even when
  // event.window is nil. Prefer the original Quartz event's global location.
  CGEventRef cg=event.CGEvent;
- if(cg){CGPoint q=CGEventGetLocation(cg);if(isfinite(q.x)&&isfinite(q.y))return NSMakePoint(q.x,self.primaryTop-q.y);}
+ if(cg){CGPoint q=CGEventGetLocation(cg);if(isfinite(q.x)&&isfinite(q.y))return NSMakePoint(q.x,self.cachedPrimaryTop-q.y);}
  NSPoint p=event.locationInWindow;
  if(event.window)p=[event.window convertPointToScreen:p];
  if(!isfinite(p.x)||!isfinite(p.y))p=NSEvent.mouseLocation;
  return p;
 }
-- (NSPoint)quartzPointForScreenPoint:(NSPoint)p{return NSMakePoint(p.x,self.primaryTop-p.y);}
+- (NSPoint)quartzPointForScreenPoint:(NSPoint)p{return NSMakePoint(p.x,self.cachedPrimaryTop-p.y);}
 - (void)handleMouse:(NSEvent *)event{
  if(event.type==NSEventTypeLeftMouseDown){
   [self cancelTracking];
-  if(self.layoutEditing||self.paused||self.sleeping||!self.zones.count||!self.permissionGranted||!AXIsProcessTrusted())return;
+  if(self.layoutEditing||self.paused||self.sleeping||!self.zones.count||!self.permissionGranted)return;
   // A multi-click is only a zoom candidate until a real drag occurs.
   // A second press followed by dragging is still a window drag.
   self.zoomClick=event.clickCount==2;
   self.trackingDrag=YES;self.lastDragSample=0;
   self.mouseDownPoint=[self screenPointForEvent:event];
-  [self.manager beginDragAt:[self quartzPointForScreenPoint:self.mouseDownPoint] fallbackPID:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier token:self.dragToken];return;
+  [self.manager beginDragAt:[self quartzPointForScreenPoint:self.mouseDownPoint] fallbackPID:0 token:self.dragToken];return;
  }
  if(event.type==NSEventTypeLeftMouseUp){
   NSPoint p=[self screenPointForEvent:event];
@@ -287,7 +292,7 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  }
  if(!self.trackingDrag)return;
  self.mouseDragged=YES;self.zoomClick=NO;
- if(!AXIsProcessTrusted()){[self cancelTracking];return;}
+ // Permission is checked on activation and again at the AX write boundary.
  // Coalesce, never discard the latest point while the AX worker is busy.
  self.latestDragPoint=[self screenPointForEvent:event];
  self.latestDragOption=(event.modifierFlags&NSEventModifierFlagOption)!=0;
@@ -299,12 +304,14 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
   self.lastHoveredFixedRegion=hover;
  }
  [self.overlay highlightCorner:hover];
- [self requestDragSample];
+ if(SZShouldSampleGesture(self.latestDragPoint.x-self.mouseDownPoint.x,self.latestDragPoint.y-self.mouseDownPoint.y,self.windowDragConfirmed))[self requestDragSample];
 }
 - (void)requestDragSample{
  if(!self.trackingDrag||self.samplePending)return;
  self.samplePending=YES;NSUInteger token=self.dragToken;
- NSTimeInterval delay=MAX(0,.05-(NSProcessInfo.processInfo.systemUptime-self.lastDragSample));
+ // Unconfirmed content drags need fewer metadata samples; real moves retain 20 Hz.
+ NSTimeInterval interval=self.windowDragConfirmed?.05:.10;
+ NSTimeInterval delay=MAX(0,interval-(NSProcessInfo.processInfo.systemUptime-self.lastDragSample));
  __weak SZApp *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   SZApp *app=weak;if(!app||!app.trackingDrag||app.dragToken!=token)return;
@@ -334,10 +341,10 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
 - (void)activated:(NSNotification *)n{[self updatePermission];NSRunningApplication *a=n.userInfo[NSWorkspaceApplicationKey];if(a.processIdentifier!=getpid()){self.lastPID=a.processIdentifier;[self.manager checkPID:self.lastPID];}}
 - (void)terminated:(NSNotification *)n{NSRunningApplication *a=n.userInfo[NSWorkspaceApplicationKey];[self.manager removePID:a.processIdentifier];}
 - (void)space:(NSNotification *)n{[self cancelLayoutEditing];[self cancelTracking];[self.manager checkPID:self.lastPID];}
-- (void)suspend:(NSNotification *)n{[self cancelLayoutEditing];self.sleeping=YES;[self cancelTracking];[self.overlay clear];[self.manager setPaused:YES];}
+- (void)suspend:(NSNotification *)n{[self cancelLayoutEditing];self.sleeping=YES;[self cancelTracking];[self installGlobalMouseMonitor];[self.overlay clear];[self.manager setPaused:YES];}
 - (void)resume:(NSNotification *)n{self.sleeping=NO;[self updatePermission];[self reload];[self.manager setPaused:self.paused];}
 - (void)screenChanged:(NSNotification *)n{[self cancelLayoutEditing];[self reload];}
-- (void)reload{[self cancelTracking];[self.overlay clear];NSMutableDictionary *all=[NSMutableDictionary dictionary],*screens=[NSMutableDictionary dictionary];for(NSScreen *s in NSScreen.screens){NSString *key=SZDisplayKey(s);screens[key]=[NSValue valueWithRect:s.frame];NSDictionary *root=[self.store rootForKey:key];if(!root)continue;NSDictionary *zones=SZZones(root,s.visibleFrame,s.backingScaleFactor);if(!zones){self.status=@"显示器尺寸不足，已暂停该布局";continue;}for(NSString *zone in zones)all[[NSString stringWithFormat:@"%@/%@",key,zone]]=zones[zone];if(!self.hidden&&!self.sleeping)[self.overlay showDividersForScreen:s root:root key:key interactive:!self.paused];}self.zones=all;[self.manager refreshZones:all screens:screens primaryTop:self.primaryTop];[self refreshMaximizeTargets];}
+- (void)reload{self.cachedPrimaryTop=self.primaryTop;[self cancelTracking];[self.overlay clear];NSMutableDictionary *all=[NSMutableDictionary dictionary],*screens=[NSMutableDictionary dictionary];for(NSScreen *s in NSScreen.screens){NSString *key=SZDisplayKey(s);screens[key]=[NSValue valueWithRect:s.frame];NSDictionary *root=[self.store rootForKey:key];if(!root)continue;NSDictionary *zones=SZZones(root,s.visibleFrame,s.backingScaleFactor);if(!zones){self.status=@"显示器尺寸不足，已暂停该布局";continue;}for(NSString *zone in zones)all[[NSString stringWithFormat:@"%@/%@",key,zone]]=zones[zone];if(!self.hidden&&!self.sleeping)[self.overlay showDividersForScreen:s root:root key:key interactive:!self.paused];}self.zones=all;[self.manager refreshZones:all screens:screens primaryTop:self.cachedPrimaryTop];[self refreshMaximizeTargets];}
 - (NSMenuItem *)add:(NSMenu *)m title:(NSString *)title action:(SEL)action object:(id)obj{NSMenuItem *i=[[NSMenuItem alloc]initWithTitle:title action:action keyEquivalent:@""];i.target=self;i.representedObject=obj;[m addItem:i];return i;}
 - (void)menuNeedsUpdate:(NSMenu *)menu{[self updatePermission];[menu removeAllItems];menu.autoenablesItems=NO;
  NSMenuItem *permission=[self add:menu title:self.permissionGranted?@"辅助功能：已授权":@"辅助功能：未授权" action:nil object:nil];permission.enabled=NO;
@@ -368,11 +375,12 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  NSMenuItem *fill=[self add:menu title:@"移入分区时自动最大化" action:@selector(toggleMaximizeOnPlacement:) object:nil];fill.state=self.maximizeOnPlacement?NSControlStateValueOn:NSControlStateValueOff;fill.toolTip=@"控制普通分区落点的最大化方式；固定区域开启时独立生效";
  NSMenuItem *fixed=[self add:menu title:@"移入固定区域时自动最大化" action:@selector(toggleMaximizeOnFixedRegion:) object:nil];fixed.state=self.maximizeOnFixedRegion?NSControlStateValueOn:NSControlStateValueOff;fixed.toolTip=@"默认开启；关闭时隐藏左上角色块并取消其专用最大化行为";
  if(self.permissionGranted){NSMenuItem *zoomStatus=[self add:menu title:@"分区双击控制：安全监听模式" action:nil object:nil];zoomStatus.enabled=NO;}
- if(self.permissionGranted&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
+ if(self.permissionGranted&&!self.paused&&!self.sleeping&&!self.mouseUpMonitor){NSMenuItem *warning=[self add:menu title:@"全局鼠标监听不可用，请使用手动分配" action:nil object:nil];warning.enabled=NO;}
  [self add:menu title:self.paused?@"恢复管理":@"暂停管理" action:@selector(togglePause:) object:nil];
  [self add:menu title:self.hidden?@"显示分割线":@"隐藏分割线" action:@selector(toggleLines:) object:nil].toolTip=@"隐藏分割线时固定区域平时隐藏，拖动窗口时临时显示并可触发";
  [self add:menu title:@"刷新显示器及窗口" action:@selector(refresh:) object:nil];
- [menu addItem:NSMenuItem.separatorItem];[self add:menu title:@"退出 ScreenZone" action:@selector(quit:) object:nil];
+ [menu addItem:NSMenuItem.separatorItem];[self add:menu title:@"复制性能诊断统计" action:@selector(copyPerformance:) object:nil];
+ [self add:menu title:@"退出 ScreenZone" action:@selector(quit:) object:nil];
 }
 - (void)authorize:(id)sender{
  [self updatePermission];if(self.permissionGranted)return;
@@ -514,9 +522,10 @@ static NSDictionary *SZChangeRatio(NSDictionary *node,NSString *identifier,doubl
  [self cancelTracking];[self refreshMaximizeTargets];
 }
 - (void)toggleAutoReassign:(id)sender{self.autoReassign=!self.autoReassign;[NSUserDefaults.standardUserDefaults setBool:!self.autoReassign forKey:@"disableAutoReassign"];[self.manager setAutoReassign:self.autoReassign];[self cancelTracking];}
-- (void)togglePause:(id)sender{[self cancelLayoutEditing];self.paused=!self.paused;[self cancelTracking];[self.manager setPaused:self.paused||self.sleeping];[self reload];}
+- (void)togglePause:(id)sender{[self cancelLayoutEditing];self.paused=!self.paused;[self cancelTracking];[self.manager setPaused:self.paused||self.sleeping];[self installGlobalMouseMonitor];[self reload];}
 - (void)toggleLines:(id)sender{[self cancelLayoutEditing];self.hidden=!self.hidden;[NSUserDefaults.standardUserDefaults setBool:self.hidden forKey:@"hideLines"];[self reload];}
 - (void)refresh:(id)sender{[self reload];[self.manager checkPID:self.lastPID];}
+- (void)copyPerformance:(id)sender{NSPasteboard *pasteboard=NSPasteboard.generalPasteboard;[pasteboard clearContents];[pasteboard setString:SZPerformanceSummary() forType:NSPasteboardTypeString];}
 - (void)quit:(id)sender{[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n{[self.dividerWatchdog invalidate];self.dividerWatchdog=nil;[self.permissionTimer invalidate];self.permissionTimer=nil;[self cancelLayoutEditing];[self cancelTracking];if(self.mouseUpMonitor)[NSEvent removeMonitor:self.mouseUpMonitor];if(self.localMouseUpMonitor)[NSEvent removeMonitor:self.localMouseUpMonitor];[self.overlay clear];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end

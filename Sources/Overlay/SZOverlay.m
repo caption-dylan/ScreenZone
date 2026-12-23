@@ -170,10 +170,10 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  if(self.activeCornerZone==zone||[self.activeCornerZone isEqualToString:zone])return;
  // Redraw only the old and new targets, never every panel per mouse sample.
  SZMaximizeTargetView *old=self.activeCornerZone?(SZMaximizeTargetView *)self.maximizeTargets[self.activeCornerZone].contentView:nil;
- old.active=NO;old.needsDisplay=YES;if(self.targetsVisible)[old displayIfNeeded];
+ old.active=NO;old.needsDisplay=YES;
  self.activeCornerZone=zone;
  SZMaximizeTargetView *next=zone?(SZMaximizeTargetView *)self.maximizeTargets[zone].contentView:nil;
- next.active=YES;next.needsDisplay=YES;if(self.targetsVisible)[next displayIfNeeded];
+ next.active=YES;next.needsDisplay=YES;
 }
 - (void)hideMaximizeTargets{[self setMaximizeTargetsVisible:NO];[self highlightCorner:nil];[self.maximizeTargets removeAllObjects];}
 - (void)showPreview:(NSRect)rect maximize:(BOOL)maximize{
