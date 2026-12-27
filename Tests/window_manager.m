@@ -49,22 +49,29 @@ static BOOL testFixedRelease(void){
 // gesture pipeline with no AX permission or actual window needed.
 @interface SZWindowManager (GeometryPerformanceTest)
 - (NSArray *)captureWindowMetadata;
+- (NSArray *)captureWindowID:(CGWindowID)windowID;
 - (BOOL)readGestureFrame:(id)drag result:(SZRect *)result;
 - (BOOL)canSampleGesturePID:(pid_t)pid;
 - (NSString *)dropZoneForDrag:(id)drag point:(NSPoint)point cornerZone:(NSString *)corner option:(BOOL)option moving:(BOOL *)moving;
 @end
 @interface SZGeometryTestManager:SZWindowManager
 @property(nonatomic) SZRect current;
-@property(nonatomic) NSUInteger captures,samples;
+@property(nonatomic) NSUInteger captures,samples,directCaptures;
 @property(nonatomic) pid_t fakePID;
 @end
 @implementation SZGeometryTestManager
 - (NSArray *)captureWindowMetadata{
- self.captures++;
+ self.captures++;return [self testMetadata];
+}
+- (NSArray *)captureWindowID:(CGWindowID)windowID{
+ self.directCaptures++;return [self testMetadata];
+}
+- (NSArray *)testMetadata{
  if(NSThread.isMainThread)abort();
  return @[@{(__bridge NSString *)kCGWindowOwnerPID:@(self.fakePID),
             (__bridge NSString *)kCGWindowNumber:@123,
             (__bridge NSString *)kCGWindowLayer:@0,
+            (__bridge NSString *)kCGWindowIsOnscreen:@YES,
             (__bridge NSString *)kCGWindowBounds:@{@"X":@100,@"Y":@100,@"Width":@400,@"Height":@300}}];
 }
 - (BOOL)readGestureFrame:(id)drag result:(SZRect *)result{
@@ -82,18 +89,21 @@ static BOOL testMetadataOnlyGestures(void){
                  screens:@{@"a":[NSValue valueWithRect:NSMakeRect(0,0,800,900)],
                            @"b":[NSValue valueWithRect:NSMakeRect(800,0,800,900)]} primaryTop:900];
  NSString *before=SZPerformanceSummary();
- // Ordinary clicks never sample window geometry or resolve AX. Captures
- // are on the background queue (checked in the injected boundary).
+ // Ordinary clicks with a recipient never enumerate the desktop or resolve AX.
  for(NSUInteger i=1;i<=100;i++){
-  [manager beginDragAt:NSMakePoint(150,150) fallbackPID:0 token:i];
+  [manager beginDragAt:NSMakePoint(150,150) windowID:123 token:i];
   [manager cancelDrag];
   dispatch_sync(queue,^{if([manager valueForKey:@"drag"])abort();});
  }
- if(manager.samples!=0||manager.captures==0||manager.captures>100)return NO;
- [manager beginDragAt:NSMakePoint(150,125) fallbackPID:0 token:101];
+ if(manager.samples!=0||manager.captures!=0||manager.directCaptures!=100)return NO;
+ // A known but missing ID must not select another window at the same point.
+ [manager beginDragAt:NSMakePoint(150,125) windowID:999 token:100];
+ dispatch_sync(queue,^{if([manager valueForKey:@"drag"]||manager.captures)abort();});
+ // Events without a window ID retain the conservative visible-list fallback.
+ [manager beginDragAt:NSMakePoint(150,125) windowID:0 token:101];
  __block BOOL ok=NO;
- dispatch_sync(queue,^{
-  id drag=[manager valueForKey:@"drag"];if(!drag)return;
+ dispatch_async(queue,^{
+  id drag=[manager valueForKey:@"drag"];if(!drag||manager.captures!=1)return;
   BOOL moving=YES;manager.current=(SZRect){100,100,400,300};
   if([manager dropZoneForDrag:drag point:NSMakePoint(350,125) cornerZone:@"a/left" option:NO moving:&moving]||moving)return;
   manager.current=(SZRect){100,100,600,300}; // resize, not translate
@@ -102,6 +112,7 @@ static BOOL testMetadataOnlyGestures(void){
   NSString *zone=[manager dropZoneForDrag:drag point:NSMakePoint(900,125) cornerZone:@"b/right" option:NO moving:&moving];
   ok=moving&&[zone isEqualToString:@"b/right"];
  });
+ dispatch_sync(queue,^{});
  NSString *after=SZPerformanceSummary();
  // All simulated gestures, including a real move preview, must leave AX
  // reads/writes unchanged. Compare the complete AX counter line.
@@ -111,6 +122,77 @@ static BOOL testMetadataOnlyGestures(void){
   return nil;
  };
  return ok&&axLine(before)&&[axLine(before) isEqualToString:axLine(after)];
+}
+
+// Exercise the real notification debounce and live-layout drain. These hooks
+// replace the final AX boundary, so the test never manipulates the desktop.
+@interface SZBinding:NSObject
+@property(nonatomic,strong) id retainedElement;
+@property(nonatomic,readonly) AXUIElementRef element;
+@property(nonatomic) BOOL available;
+@end
+@interface SZWindowManager (SchedulingTest)
+- (void)event:(AXUIElementRef)e destroyed:(BOOL)destroyed;
+- (void)enforce:(SZBinding *)b maximize:(BOOL)maximize;
+- (void)applyLiveZones:(NSDictionary *)zones primaryTop:(CGFloat)top final:(BOOL)final;
+@end
+@interface SZScheduleTestManager:SZWindowManager
+@property(nonatomic) NSUInteger checks,passes,lastStep,commits;
+@property(nonatomic) NSTimeInterval firstPass;
+@property(nonatomic,strong) dispatch_semaphore_t checked,applied;
+@end
+@implementation SZScheduleTestManager
+- (void)enforce:(SZBinding *)b maximize:(BOOL)maximize{
+ self.checks++;
+ dispatch_semaphore_signal(self.checked);
+}
+- (void)applyLiveZones:(NSDictionary *)zones primaryTop:(CGFloat)top final:(BOOL)final{
+ self.lastStep=[zones[@"step"] unsignedIntegerValue];
+ if(final){self.commits++;return;}
+ if(!self.passes)self.firstPass=NSProcessInfo.processInfo.systemUptime;
+ self.passes++;
+ if(self.lastStep==1||self.lastStep==120)dispatch_semaphore_signal(self.applied);
+}
+@end
+
+static BOOL received(dispatch_semaphore_t signal){
+ return dispatch_semaphore_wait(signal,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC))==0;
+}
+static BOOL testScheduling(void){
+ SZScheduleTestManager *m=[SZScheduleTestManager new];
+ m.checked=dispatch_semaphore_create(0);m.applied=dispatch_semaphore_create(0);
+ dispatch_queue_t queue=[m valueForKey:@"queue"];
+ SZBinding *b=[SZBinding new];b.retainedElement=CFBridgingRelease(AXUIElementCreateApplication(getpid()));b.available=YES;
+ dispatch_sync(queue,^{[[m valueForKey:@"bindings"] addObject:b];});
+ // Span the former 40 ms throttle. Events that arrive within the quiet
+ // period must postpone, not duplicate, the pending check.
+ for(int i=0;i<12;i++){[m event:b.element destroyed:NO];usleep(10000);}
+ if(!received(m.checked))return NO;
+ __block BOOL ok=NO;
+ dispatch_sync(queue,^{ok=m.checks==1;});
+ if(!ok)return NO;
+ // Destroying an element must invalidate a check already waiting to fire.
+ [m event:b.element destroyed:NO];[m event:b.element destroyed:YES];
+ dispatch_sync(queue,^{ok=[[m valueForKey:@"bindings"] count]==0;});
+ if(!ok)return NO;
+ [m beginLiveLayout:10];
+ [m updateLiveLayout:10 zones:@{@"step":@1} primaryTop:900];
+ if(!received(m.applied))return NO;
+ for(NSUInteger i=2;i<=120;i++){
+  [m updateLiveLayout:10 zones:@{@"step":@(i)} primaryTop:900];
+  dispatch_sync(queue,^{});
+ }
+ if(!received(m.applied))return NO;
+ dispatch_sync(queue,^{
+  NSTimeInterval elapsed=NSProcessInfo.processInfo.systemUptime-m.firstPass;
+  ok=m.lastStep==120&&m.passes>=2&&elapsed+.002>=(m.passes-1)*.050;
+ });
+ if(!ok)return NO;
+ [m updateLiveLayout:10 zones:@{@"step":@121} primaryTop:900];
+ [m endLiveLayout:10 zones:@{@"step":@122} primaryTop:900 commit:YES];
+ usleep(120000);
+ dispatch_sync(queue,^{ok=m.commits==1&&m.lastStep==122&&m.checks==1;});
+ return ok;
 }
 
 // Read queue-owned state only after previously submitted commands have completed.
@@ -144,7 +226,8 @@ int main(void){
   });
   if(!testFixedRelease())return 1;
   if(!testMetadataOnlyGestures()){fprintf(stderr,"Metadata-only gesture regression failed\n");return 1;}
-  puts("Auto snap queue/state, unmatched zoom, fixed release ordering and metadata-only gesture regressions passed");
+  if(!testScheduling()){fprintf(stderr,"Observer or live layout coalescing failed\n");return 1;}
+  puts("Queue, zoom, release, window capture, observer and layout scheduling checks passed");
  }
  return 0;
 }

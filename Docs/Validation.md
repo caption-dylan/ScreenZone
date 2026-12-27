@@ -93,3 +93,36 @@
 - ScreenZone 菜单复制统计（前后差值）；100 次普通点击预计无手势 AX 读取/写入，不包含独立的已绑定窗口通知校验。
 - ProjectManager 菜单「导出性能诊断日志」；观察 `main_thread_stall`、`main_runloop_phase` 和 `window_resize_*`；使用 Instruments System Trace / Time Profiler 同时记录两进程及 WindowServer。
 - 保留原 CPU、P95 预算作为目标，不以静态分析代替实测。比较每组 stall 数、持续时间、窗口尺寸更新次数及 CPU。若仍卡顿，定位 ProjectManager 本身调用栈；不要仅凭事件分发热栈断定 ScreenZone 是唯一根因。
+
+## 2026-12-27 · 缩放动画与分割线回归
+
+基线为 `c794343`。本轮在 Apple Silicon Mac、Xcode 26.2 上运行。测试窗口使用项目的分区编辑画布，初始尺寸 820 × 472 pt，原生放大至 2560 × 1410 pt。测试程序将 AppKit 的尺寸变化送入窗口管理器的通知调度路径，用计数替换实际约束写入。两版各完成一轮双击放大和还原。
+
+| 场景 | 基线 | 本轮 |
+| --- | ---: | ---: |
+| 原生放大和还原时收到的尺寸通知 | 36 | 43 |
+| 上述一轮触发的约束检查 | 13 | 2 |
+| 模拟 120 次连续通知，每次间隔约 8.3 ms | 24–25 次检查 | 1 次检查 |
+| 模拟 120 次分割线更新，每次间隔约 8.3 ms | 120 次处理 | 24 次处理 |
+| 四宫格左右边界交替拖动 10,000 次，三轮中位数 | 1,802 ms | 364 ms |
+
+Skydive 另一次操作优化版临时窗口时，39 次尺寸变化触发 2 次检查并还原到初始尺寸。Skydive 追加操作旧版时未回到相同初始尺寸，未纳入对照。边界微基准使用左侧 1920 × 1080 pt、2× 模拟显示器，交替输入 0.002 和 0.998，每次调整后生成分割线和分区。耗时仅覆盖布局运算。通知次数、调度次数均不能换算成帧率、CPU 降幅或 ProjectManager 的实际卡顿时间。
+
+### 本地检查
+
+在仓库根目录执行。测试无需辅助功能权限，不写入外部窗口。
+
+```sh
+set -eu
+out="$(mktemp -d)"
+clang -std=c11 -O2 -c Sources/Core/SZGeometry.c -o "$out/geo.o"
+clang -std=c11 -O2 -Wall -Wextra -Werror Tests/geometry.c "$out/geo.o" -lm -o "$out/geo"
+clang -fobjc-arc -O2 Tests/layout.m Sources/Layout/SZLayout.m "$out/geo.o" -framework AppKit -o "$out/layout"
+clang -fobjc-arc -fblocks -O2 Tests/window_manager.m Sources/Window/SZWindowManager.m "$out/geo.o" -framework AppKit -framework ApplicationServices -o "$out/manager"
+clang -fobjc-arc -fblocks -O2 Tests/ax_snapshot.m "$out/geo.o" -framework AppKit -framework ApplicationServices -o "$out/ax"
+"$out/geo" && "$out/layout" && "$out/manager" && "$out/ax"
+```
+
+- 已知接收窗口 ID 的 100 次模拟点击不应枚举桌面。缺少 ID 时回退可见列表，已知 ID 消失后不得选中其下方窗口。真实释放仍要求唯一可见几何、前台焦点、合法角色和可写检查。
+- 连续尺寸变化期间，下一次校验至少等待最后一次通知后 85 ms。原生双击专用探测仍有独立的确认周期。拖动预览维持原有节奏。分割线联动最多 20 Hz，松手提交直接应用最终布局。测试还覆盖销毁时取消、最后一次输入、旧任务不覆盖提交、窗口状态异常和 AX 批量读取兼容性。
+- 实机验收时按上文 A/B 清单分别对未绑定、已绑定窗口测试，观察窗口切换、连续缩放、恢复、跨屏和隐藏固定区。同步采集 ScreenZone 诊断和目标应用的主线程停顿。额外关注原生动画结束至越界纠正的时间，慢应用中辅助功能超时可能增加该延迟。

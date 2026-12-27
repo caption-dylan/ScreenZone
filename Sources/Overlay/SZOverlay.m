@@ -110,10 +110,11 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
  NSString *prefix=[key stringByAppendingString:@"/"];NSMutableSet *keep=[NSMutableSet set];
  // Update existing panels in place: the original view retains mouse capture
  // while the split and its descendant dividers move.
- for(NSDictionary *entry in SZDividers(root,screen.visibleFrame,screen.backingScaleFactor)){
+ NSRect visible=screen.visibleFrame;CGFloat scale=screen.backingScaleFactor;
+ for(NSDictionary *entry in SZDividers(root,visible,scale)){
   NSString *identifier=entry[@"id"],*panelKey=[prefix stringByAppendingString:identifier];
   NSRect frame=[entry[@"rect"] rectValue];BOOL horizontal=[entry[@"horizontal"] boolValue];
-  if(!SZSafeDividerFrame(frame,screen.visibleFrame,horizontal))continue;
+  if(!SZSafeDividerFrame(frame,visible,horizontal))continue;
   [keep addObject:panelKey];
   NSPanel *p=self.panels[panelKey];SZDividerView *v=(SZDividerView *)p.contentView;
   BOOL created=p==nil;
@@ -124,15 +125,18 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
    v=[[SZDividerView alloc]initWithFrame:NSMakeRect(0,0,NSWidth(frame),NSHeight(frame))];v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
    v.displayKey=key;v.dividerID=identifier;p.contentView=v;self.panels[panelKey]=p;
   }
-  v.horizontal=horizontal;v.interactive=interactive;v.scale=screen.backingScaleFactor;v.gesture=self.dividerGesture;
+  BOOL changed=created||v.horizontal!=horizontal||v.interactive!=interactive||v.scale!=scale;
+  if(!changed&&NSEqualRects(p.frame,frame))continue;
+  v.horizontal=horizontal;v.interactive=interactive;v.scale=scale;v.gesture=self.dividerGesture;
   if(!interactive){v.hovered=NO;p.ignoresMouseEvents=YES;}
-  if(!NSEqualRects(p.frame,frame))[p setFrame:frame display:YES];
-  if(!SZSafeDividerFrame(p.frame,screen.visibleFrame,horizontal)){
+  BOOL resized=!NSEqualSizes(p.frame.size,frame.size);
+  if(!NSEqualRects(p.frame,frame))[p setFrame:frame display:NO];
+  if(!SZSafeDividerFrame(p.frame,visible,horizontal)){
    p.ignoresMouseEvents=YES;v.interactive=NO;[p orderOut:nil];[self.panels removeObjectForKey:panelKey];continue;
   }
-  p.ignoresMouseEvents=!interactive;
-  if(created){[p invalidateCursorRectsForView:v];[p orderFrontRegardless];}
-  v.needsDisplay=YES;
+  if(p.ignoresMouseEvents==interactive)p.ignoresMouseEvents=!interactive;
+  if(changed||resized){[p invalidateCursorRectsForView:v];v.needsDisplay=YES;}
+  if(created)[p orderFrontRegardless];
  }
  for(NSString *k in self.panels.allKeys)if([k hasPrefix:prefix]&&![keep containsObject:k]){NSPanel *panel=self.panels[k];panel.ignoresMouseEvents=YES;[panel orderOut:nil];[self.panels removeObjectForKey:k];}
 }
@@ -167,7 +171,7 @@ static BOOL SZSafeDividerFrame(NSRect r,NSRect visible,BOOL horizontal){
 }
 - (void)highlightCorner:(NSString *)zone{
  if(zone&&!self.maximizeTargets[zone])zone=nil;
- if(self.activeCornerZone==zone||[self.activeCornerZone isEqualToString:zone])return;
+ if(self.activeCornerZone==zone||(zone&&[self.activeCornerZone isEqualToString:zone]))return;
  // Redraw only the old and new targets, never every panel per mouse sample.
  SZMaximizeTargetView *old=self.activeCornerZone?(SZMaximizeTargetView *)self.maximizeTargets[self.activeCornerZone].contentView:nil;
  old.active=NO;old.needsDisplay=YES;

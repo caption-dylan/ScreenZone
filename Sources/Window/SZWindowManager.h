@@ -20,9 +20,8 @@ FOUNDATION_EXPORT NSString *SZPerformanceSummary(void);
 - (void)finishMouseInteraction;
 // Native title-bar Zoom may animate after the final AX notification.
 - (void)verifyNativeZoomToken:(NSUInteger)token;
-- (void)cancelZoomVerification;
 // Points use global AX/Quartz coordinates (primary display top-left).
-- (void)beginDragAt:(NSPoint)point fallbackPID:(pid_t)pid token:(NSUInteger)token;
+- (void)beginDragAt:(NSPoint)point windowID:(CGWindowID)windowID token:(NSUInteger)token;
 - (void)sampleDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token completion:(void(^)(NSString *zone,BOOL moving))completion;
 - (void)endDragAt:(NSPoint)point cornerZone:(NSString *)cornerZone option:(BOOL)option token:(NSUInteger)token;
 - (void)cancelDrag;

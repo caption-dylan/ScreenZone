@@ -21,19 +21,23 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: AX queue setter regression
+      - name: Window scheduling and layout regressions
         timeout-minutes: 2
         run: |
           clang -std=c11 -c Sources/Core/SZGeometry.c -o /tmp/sz-geometry.o
           clang -fobjc-arc -fblocks -O2 Tests/window_manager.m Sources/Window/SZWindowManager.m /tmp/sz-geometry.o -framework AppKit -framework ApplicationServices -o /tmp/sz-window-manager
           /tmp/sz-window-manager
+          clang -fobjc-arc -O2 Tests/layout.m Sources/Layout/SZLayout.m /tmp/sz-geometry.o -framework AppKit -o /tmp/sz-layout
+          /tmp/sz-layout
+          clang -fobjc-arc -fblocks -O2 Tests/ax_snapshot.m /tmp/sz-geometry.o -framework AppKit -framework ApplicationServices -o /tmp/sz-ax
+          /tmp/sz-ax
       - name: Build with legacy icon
         env:
           SCREENZONE_ICON_MODE: legacy
         run: |
           sw_vers
           xcodebuild -version
-          bash Scripts/package.sh
+          bash Scripts/package.sh --local
           test -s Dist/ScreenZone.app/Contents/Resources/AppIcon.icns
           test ! -e Dist/ScreenZone.app/Contents/Resources/Assets.car
           mkdir -p Dist/.legacy-icon-check
@@ -48,19 +52,23 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: AX queue setter regression
+      - name: Window scheduling and layout regressions
         timeout-minutes: 2
         run: |
           clang -std=c11 -c Sources/Core/SZGeometry.c -o /tmp/sz-geometry.o
           clang -fobjc-arc -fblocks -O2 Tests/window_manager.m Sources/Window/SZWindowManager.m /tmp/sz-geometry.o -framework AppKit -framework ApplicationServices -o /tmp/sz-window-manager
           /tmp/sz-window-manager
+          clang -fobjc-arc -O2 Tests/layout.m Sources/Layout/SZLayout.m /tmp/sz-geometry.o -framework AppKit -o /tmp/sz-layout
+          /tmp/sz-layout
+          clang -fobjc-arc -fblocks -O2 Tests/ax_snapshot.m /tmp/sz-geometry.o -framework AppKit -framework ApplicationServices -o /tmp/sz-ax
+          /tmp/sz-ax
       - name: Build with modern icon (strict)
         env:
           SCREENZONE_ICON_MODE: modern
         run: |
           sw_vers
           xcodebuild -version
-          bash Scripts/package.sh
+          bash Scripts/package.sh --local
           test -s Dist/ScreenZone.app/Contents/Resources/Assets.car
           test -s Dist/ScreenZone.app/Contents/Resources/AppIcon.icns
       - uses: actions/upload-artifact@v4

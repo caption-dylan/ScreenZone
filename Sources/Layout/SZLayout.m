@@ -24,31 +24,64 @@ static BOOL validate(id node,NSUInteger depth,NSMutableSet *ids,NSUInteger *leav
  double ratio=[node[@"ratio"] doubleValue];return isfinite(ratio)&&ratio>0&&ratio<1&&validate(node[@"first"],depth+1,ids,leaves)&&validate(node[@"second"],depth+1,ids,leaves);
 }
 static BOOL validRoot(id root){NSUInteger leaves=0;return validate(root,0,[NSMutableSet set],&leaves);}
-static BOOL walk(NSDictionary *n,SZRect r,double scale,NSMutableDictionary *zones){
- if([n[@"kind"] isEqual:@"leaf"]){if(r.w<160||r.h<120)return NO;zones[n[@"id"]]=[NSValue valueWithRect:NSMakeRect(r.x,r.y,r.w,r.h)];return YES;}
- SZRect a,b;return SZSplit(r,[n[@"axis"] isEqual:@"y"],[n[@"ratio"] doubleValue],2,scale,&a,&b)&&walk(n[@"first"],a,scale,zones)&&walk(n[@"second"],b,scale,zones);
+// The same traversal validates leaf sizes, emits AppKit rectangles and/or
+// collects hit strips. During a ratio search only geometry is needed.
+static BOOL walk(NSDictionary *n,SZRect r,double top,double scale,NSMutableDictionary *zones,NSMutableArray *dividers){
+ if([n[@"kind"] isEqual:@"leaf"]){
+  if(!SZValid(r)||r.w<160||r.h<120)return NO;
+  if(zones)zones[n[@"id"]]=[NSValue valueWithRect:NSMakeRect(r.x,top-(r.y+r.h),r.w,r.h)];
+  return YES;
+ }
+ BOOL horizontal=[n[@"axis"] isEqual:@"y"];double ratio=[n[@"ratio"] doubleValue];SZRect a,b;
+ if(!SZSplit(r,horizontal,ratio,2,scale,&a,&b))return NO;
+ if(dividers){
+  double c=horizontal?(a.y+a.h+b.y)/2:(a.x+a.w+b.x)/2;
+  NSRect hit=horizontal?NSMakeRect(r.x,top-c-4,r.w,8):NSMakeRect(c-4,top-r.y-r.h,8,r.h);
+  [dividers addObject:@{@"id":n[@"id"],@"horizontal":@(horizontal),@"ratio":@(ratio),@"length":@(horizontal?r.h:r.w),@"rect":[NSValue valueWithRect:hit]}];
+ }
+ return walk(n[@"first"],a,top,scale,zones,dividers)&&walk(n[@"second"],b,top,scale,zones,dividers);
 }
+static SZRect layoutRect(NSRect f){return (SZRect){NSMinX(f),0,NSWidth(f),NSHeight(f)};}
 NSDictionary *SZZones(NSDictionary *root,NSRect f,CGFloat scale){
  if(!validRoot(root))return nil;
- NSMutableDictionary *raw=[NSMutableDictionary dictionary];
- if(!walk(root,(SZRect){f.origin.x,0,f.size.width,f.size.height},scale,raw))return nil;
  NSMutableDictionary *zones=[NSMutableDictionary dictionary];
- [raw enumerateKeysAndObjectsUsingBlock:^(NSString *k,NSValue *v,BOOL *stop){NSRect r=v.rectValue;r.origin.y=NSMaxY(f)-NSMaxY(r);zones[k]=[NSValue valueWithRect:r];}];return zones;
-}
-static void collectDividers(NSDictionary *node,SZRect r,NSRect screen,double scale,NSMutableArray *result){
- if([node[@"kind"] isEqual:@"leaf"])return;
- BOOL horizontal=[node[@"axis"] isEqual:@"y"];double ratio=[node[@"ratio"] doubleValue];SZRect a,b;
- if(!SZSplit(r,horizontal,ratio,2,scale,&a,&b))return;
- double c=horizontal?(a.y+a.h+b.y)/2:(a.x+a.w+b.x)/2;
- // Center the visible line in the gap; hit area is only eight logical points wide.
- NSRect hit=horizontal?NSMakeRect(r.x,NSMaxY(screen)-c-4,r.w,8):NSMakeRect(c-4,NSMaxY(screen)-r.y-r.h,8,r.h);
- [result addObject:@{@"id":node[@"id"],@"horizontal":@(horizontal),@"ratio":@(ratio),@"length":@(horizontal?r.h:r.w),@"rect":[NSValue valueWithRect:hit]}];
- collectDividers(node[@"first"],a,screen,scale,result);collectDividers(node[@"second"],b,screen,scale,result);
+ return walk(root,layoutRect(f),NSMaxY(f),scale,zones,nil)?zones:nil;
 }
 NSArray<NSDictionary *> *SZDividers(NSDictionary *root,NSRect frame,CGFloat scale){
- if(!SZZones(root,frame,scale))return @[];
+ if(!validRoot(root))return @[];
  NSMutableArray *result=[NSMutableArray array];
- collectDividers(root,(SZRect){NSMinX(frame),0,NSWidth(frame),NSHeight(frame)},frame,scale,result);return result;
+ return walk(root,layoutRect(frame),NSMaxY(frame),scale,nil,result)?result:@[];
+}
+// Copy only the path to the edited divider. The search mutates this new
+// divider only, leaving the previous draft and all sibling subtrees intact.
+static NSDictionary *copyPath(NSDictionary *node,NSString *identifier,NSMutableDictionary **divider){
+ if([node[@"kind"] isEqual:@"leaf"])return node;
+ if([node[@"id"] isEqual:identifier]){
+  NSMutableDictionary *copy=[node mutableCopy];*divider=copy;return copy;
+ }
+ NSDictionary *first=copyPath(node[@"first"],identifier,divider);
+ NSDictionary *second=*divider?node[@"second"]:copyPath(node[@"second"],identifier,divider);
+ if(!*divider)return node;
+ NSMutableDictionary *copy=[node mutableCopy];copy[@"first"]=first;copy[@"second"]=second;return copy;
+}
+NSDictionary *SZMoveDivider(NSDictionary *root,NSString *identifier,double initial,double wanted,NSRect frame,CGFloat scale){
+ if(!isfinite(wanted)||!isfinite(initial)||!validRoot(root))return root;
+ wanted=fmax(.001,fmin(.999,wanted));
+ NSMutableDictionary *divider=nil;
+ NSDictionary *draft=copyPath(root,identifier,&divider);
+ if(!divider||[divider[@"ratio"] doubleValue]==wanted)return root;
+ SZRect rect=layoutRect(frame);
+ divider[@"ratio"]=@(wanted);
+ if(!walk(draft,rect,0,scale,nil,nil)){
+  double good=initial,bad=wanted;
+  for(int i=0;i<18;i++){
+   double mid=(good+bad)/2;divider[@"ratio"]=@(mid);
+   if(walk(draft,rect,0,scale,nil,nil))good=mid;else bad=mid;
+  }
+  divider[@"ratio"]=@(good);
+  if(!walk(draft,rect,0,scale,nil,nil))return root;
+ }
+ return [draft isEqual:root]?root:draft;
 }
 NSDictionary *SZEdit(NSDictionary *root,NSString *leaf,NSString *action,double ratio){
  if([root[@"kind"] isEqual:@"leaf"]){if(![root[@"id"] isEqual:leaf])return root;
